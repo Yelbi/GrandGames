@@ -230,7 +230,9 @@
 .gg-card { position: relative; overflow: hidden; border-radius: 20px; }
 .gg-scanlines { position: absolute; inset: 0; pointer-events: none; }
 
-/* Buscaminas "Jugar ahora" — hover glow + press feedback */
+/* "Jugar ahora" — hover glow + press feedback. The base wears Buscaminas' look; the other
+   games add a modifier with theirs. These live here and not in each game's stylesheet: a
+   game's CSS is only downloaded when the game is opened, so the hub cannot borrow from it. */
 .gg-play {
   display: inline-flex;
   align-items: center;
@@ -250,6 +252,38 @@
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 .gg-play:hover { box-shadow: 0 0 30px rgba(25, 227, 255, 0.7); }
+
+.gg-play--reversi {
+  padding: 0 30px;
+  font-family: 'Shippori Mincho', serif;
+  font-size: 17px;
+  letter-spacing: 0.06em;
+  border-radius: 999px;
+  border: 1px solid #8f6f1d;
+  color: #241a08;
+  background: linear-gradient(180deg, #e8c65a, #c49a2c);
+  box-shadow: 0 8px 28px rgba(212, 175, 55, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s;
+}
+.gg-play--reversi:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 36px rgba(212, 175, 55, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.gg-play--cuatro {
+  padding: 0 28px;
+  font-family: 'Passion One', sans-serif;
+  font-size: 20px;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-color: #ffd23f;
+  color: #3a2800;
+  background: linear-gradient(180deg, #ffd23f, #f5b91e);
+  box-shadow: 0 0 22px rgba(255, 210, 63, 0.4);
+}
+.gg-play--cuatro:hover { box-shadow: 0 0 34px rgba(255, 210, 63, 0.65); }
+
 .gg-play:active { transform: translateY(1px) scale(0.98); }
 
 /* Coming-soon CTA — shared layout; each game sets its own font/border/color inline */
@@ -282,3 +316,17 @@
 /* Reversi hub card — its teaser disc flips on a loop; a gold sheen sweeps the top. */
 @keyframes rv-flipLoop { 0%, 42% { transform: rotateY(0deg); } 52%, 92% { transform: rotateY(180deg); } 100% { transform: rotateY(360deg); } }
 @keyframes rv-coverSheen { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
+
+/* 4 en línea hub card — one disc glows on a loop. The glow is a layer of its own that only
+   changes opacity, so the loop never repaints the card. */
+.gg-glow { position: relative; }
+.gg-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 14px rgba(255, 77, 77, 0.65);
+  opacity: 0;
+  animation: gg-glow 2.2s ease-in-out infinite;
+}
+@keyframes gg-glow { 50% { opacity: 1; } }

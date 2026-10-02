@@ -7,13 +7,12 @@
    ============================================================ */
 
 import type { WebSocket } from 'ws';
-import { makeRoomCode } from '../../shared/protocol';
+import { RECONNECT_GRACE_MS, makeRoomCode } from '../../shared/protocol';
 import { JOIN_BLOCKED_MESSAGE, joinBlocked, recordJoinFailure } from '../connInfo';
 import type { BaseRoom, Seat } from './baseRoom';
 
-/** Window to reconnect after an unexpected disconnect. Must outlast the
-    client's retry schedule (8 attempts, exponential backoff ≈ 40s total). */
-export const GRACE_MS = 45_000;
+/** Window to reconnect after an unexpected disconnect (see shared/protocol). */
+export const GRACE_MS = RECONNECT_GRACE_MS;
 const MAX_NAME = 20;
 
 export type OutMsg = { t: string } & Record<string, unknown>;
@@ -190,7 +189,14 @@ export function createHub<Slot, P extends Seat<Slot>, R extends BaseRoom<Slot, P
         if (!seat) return err(ws, 'No se pudo reconectar a la sala.', 'NO_REJOIN');
         if (ctx && ctx.code !== code) detach(ws);
         const oldWs = seat.ws;
-        if (oldWs && oldWs !== ws) { ctxOf.delete(oldWs); try { oldWs.close(); } catch { /* already closed */ } }
+        if (oldWs && oldWs !== ws) {
+          ctxOf.delete(oldWs);
+          // Tell a still-open connection (the same match in another tab) that it
+          // was replaced: without this it would reclaim the seat right back and
+          // the two tabs would steal it from each other forever.
+          err(oldWs, 'La partida se abrió en otra pestaña o dispositivo.', 'REPLACED');
+          try { oldWs.close(); } catch { /* already closed */ }
+        }
         if (seat.graceTimer) { clearTimeout(seat.graceTimer); seat.graceTimer = null; }
         seat.ws = ws;
         seat.connected = true;

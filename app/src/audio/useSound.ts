@@ -20,6 +20,19 @@ export function useSound(): SoundControls {
   };
 }
 
+/** Readies the sound effects on the first user gesture — no music (see `audio.prime`). */
+export function useAudioPrime(): void {
+  useEffect(() => {
+    const prime = () => audio.prime();
+    window.addEventListener('pointerdown', prime, { once: true });
+    window.addEventListener('keydown', prime, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', prime);
+      window.removeEventListener('keydown', prime);
+    };
+  }, []);
+}
+
 /** Starts audio on the first user gesture (browser autoplay policy). */
 export function useAudioUnlock(): void {
   useEffect(() => {

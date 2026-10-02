@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, useEffect } from 'react';
 import { GrandGamesMenu } from './menu/GrandGamesMenu';
 import { useProfile } from './menu/useProfile';
 import { useRoute } from './games/useRoute';
@@ -14,6 +14,10 @@ export default function App() {
   const profile = useProfile();
   const { route, open, exit, dropInvite } = useRoute();
   const entry = gameById(route.game);
+
+  // The tab is named after what's on screen (it used to say "Buscaminas" everywhere).
+  const title = entry ? `GrandGames · ${entry.name}` : 'GrandGames';
+  useEffect(() => { document.title = title; }, [title]);
 
   if (entry) {
     const GameApp = entry.App;

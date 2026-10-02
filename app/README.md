@@ -6,7 +6,8 @@ three playable games, each with its own visual identity:
 - **Buscaminas** (arcade neon, built from the *Buscaminas — Design System* handoff):
   **Solitario** and **Infinito** (offline), **Cooperativo** and **Competitivo**
   (real-time multiplayer over WebSocket), plus a global leaderboard.
-- **Reversi**: against a bot (3 levels) or online against a friend.
+- **Reversi**: against a bot (3 levels), two players on the same device, or online
+  against a friend.
 - **4 en línea**: against a bot (3 levels) or an online best-of-N duel.
 
 Built with **Vite + React + TypeScript** and one small authoritative **Node
@@ -83,7 +84,7 @@ app/
 │  ├─ net/useGameSocket.ts  # client side of every online room (queue, reconnect, leave)
 │  ├─ menu/                 # GrandGames menu, profile (name + Google), game cards
 │  ├─ BuscaminasApp.tsx, screens/, game/, components/, ui/, audio/   Buscaminas
-│  ├─ reversi/              # Reversi (menu, board, solo hook, useReversiRoom)
+│  ├─ reversi/              # Reversi (menu, board, useReversiGame: bot / 2 players, useReversiRoom)
 │  └─ cuatro/               # 4 en línea (menu, board, solo hook, useCuatroRoom)
 └─ tests/                   # unit (*.test.ts), client hooks (client/), e2e (e2e/), browser/
 ```
@@ -102,6 +103,15 @@ Every online game follows the same shape, so the room plumbing exists once:
   connecting, exponential-backoff reconnection that reclaims the seat, a leave
   that waits for the server's confirmation). Each game wraps it with its actions
   (`useRoom`, `useReversiRoom`, `useCuatroRoom`).
+  - While a seat is being reclaimed, anything sent is **dropped**, never sent on a
+    fresh socket: that socket would have no seat, and the server would forfeit the
+    match when the grace window ran out. Block the board on `status !== 'open'`.
+  - When the retries run out the hook reports `lost`; `retry()` starts them again.
+  - With `resumeKey`, the seat (room code + token) is kept in `sessionStorage`, so
+    **reloading the page returns to the match** (`resuming` is true meanwhile).
+    Reversi uses it today.
+  - A seat claimed from another tab or device answers the old connection with a
+    `REPLACED` error, so the two don't keep stealing it from each other.
 - The server is **authoritative** and validates every move (integers inside the
   board only — the JSON is untyped).
 
@@ -202,6 +212,38 @@ También hay una dificultad **Personalizada** (5–40 filas/columnas, minas libr
   hace *chord* (revela los vecinos).
 - **Clic derecho** — pone/quita bandera.
 - **Modo bandera** — botón que convierte el toque en bandera (para móvil/táctil).
+
+## Reversi: how each mode works
+
+- **Bot (Fácil / Normal / Difícil)** — client-side (`useReversiGame` +
+  `shared/reversiAI.ts`). Fácil picks at random among the better half of its moves;
+  Normal plays the best square of a positional table; Difícil searches (alpha-beta
+  with iterative deepening: depth 5 or 250 ms, exact in the last 10 empties). All
+  three vary their openings, so two games never start the same way. You choose your
+  colour, can undo your last move (that game then stays out of your record) and can
+  turn on a 30 s turn clock (off by default). The record per level lives in
+  `localStorage`.
+- **Local (2 jugadores)** — two people share the device and take turns. No bot and
+  no record; the result names the winning colour.
+- **Competitivo** — a private room on the game server, 30 s per turn.
+  - Black moves first and the colours **alternate on every rematch**. The server
+    speaks in seats (`p1` host, `p2` guest) and says which seat is `black`;
+    `src/reversi/onlineView.ts` turns that into colours for the screen.
+  - When the clock runs out a random legal move is played (marked as automatic in
+    the log); letting it run out on **two turns in a row** loses the match.
+  - A dropped connection or a page reload comes back to the same seat within the
+    45 s grace window; the rival sees the countdown meanwhile.
+  - There is no pause (the rival's clock would keep running): the in-game menu only
+    offers to resign.
+
+Drawing follows the same measured rules as the Buscaminas board: discs are flat
+elements (no `filter`, no standing 3D layers), a flip is a one-shot `transform`
+keyframe, and everything that loops (hint rings, turn glow, clock bar) animates
+only `transform` / `opacity`.
+
+The hub cards (`src/menu/cards/`) may only use classes and keyframes from the hub's
+own stylesheets: a game's CSS is downloaded when the game opens, not before
+(`tests/client/hubStyles.test.ts` checks it).
 
 ## Production note
 

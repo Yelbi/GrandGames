@@ -41,7 +41,7 @@ export function GrandGamesMenu({
         <div className="gg-hero">
           <h1 className="gg-hero__title">Elige tu <span className="accent">juego</span></h1>
           <p className="gg-hero__sub">
-            Una sala, muchos mundos: cada juego tiene su propio estilo y su propia clasificación dentro.
+            Una sala, muchos mundos: cada juego tiene su propio estilo.
           </p>
         </div>
 

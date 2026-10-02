@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-// 4×4 teaser of a Connect Four board. e=empty, r=red, y=yellow, R=red+pulse.
+// 4×4 teaser of a Connect Four board. e=empty, r=red, y=yellow, R=red+glow (menu.css).
 const DISCS = ['e', 'e', 'y', 'e', 'e', 'r', 'y', 'e', 'r', 'y', 'R', 'y', 'y', 'r', 'r', 'y'];
 
 const EMPTY: CSSProperties = { background: '#0a1226', boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.6)' };
@@ -10,9 +10,8 @@ const YELLOW: CSSProperties = { background: '#ffd23f', boxShadow: 'inset 0 -4px 
 /** GrandGames hub card for 4 en línea (available). "Jugar ahora" launches the game. */
 export function CuatroCard({ onPlay }: { onPlay: () => void }) {
   const cell = (k: string): CSSProperties => {
-    if (k === 'r') return RED;
+    if (k === 'r' || k === 'R') return RED;
     if (k === 'y') return YELLOW;
-    if (k === 'R') return { background: '#ff4d4d', animation: 'c4-pulse 2.2s ease-in-out infinite' };
     return EMPTY;
   };
 
@@ -40,12 +39,12 @@ export function CuatroCard({ onPlay }: { onPlay: () => void }) {
         <p style={{ color: '#7d90c4', fontSize: 15, margin: 0, maxWidth: '40ch' }}>
           Alinea cuatro fichas antes que tu rival. Tres niveles de IA y duelos competitivos en salas privadas.
         </p>
-        <button type="button" className="c4-cta" onClick={onPlay} style={{ height: 48, padding: '0 28px', borderRadius: 12, fontSize: 20 }}>Jugar ahora</button>
+        <button type="button" className="gg-play gg-play--cuatro" onClick={onPlay}>Jugar ahora</button>
       </div>
 
       <div style={{ flex: '0 1 auto', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(4, 34px)', gap: 7, padding: 13, borderRadius: 14, background: '#1657c2', boxShadow: 'inset 0 -4px 0 rgba(0,0,0,0.25), 0 8px 20px rgba(0,0,0,0.35)' }}>
         {DISCS.map((k, i) => (
-          <div key={i} style={{ width: 34, height: 34, borderRadius: 999, ...cell(k) }} />
+          <div key={i} className={k === 'R' ? 'gg-glow' : undefined} style={{ width: 34, height: 34, borderRadius: 999, ...cell(k) }} />
         ))}
       </div>
     </section>

@@ -3,10 +3,18 @@
    Its own identity inside GrandGames (Japanese serif + gold on
    dark lacquer), independent from the neon Buscaminas styling.
    Animation names are rv-* prefixed to avoid any global clash.
+
+   Drawing cost: everything that moves on its own (rings, the turn
+   glow, the clock bar) animates only `transform` / `opacity`, so
+   the browser composites it without repainting. Discs are flat
+   elements — no filters, no standing 3D layers — and one-shot
+   animations use `backwards` fill, so nothing stays promoted to
+   its own layer once it has finished.
    ============================================================ */
 
 .reversi {
   min-height: 100vh;
+  min-height: 100dvh;
   background:
     radial-gradient(1100px 620px at 50% -10%, rgba(212, 175, 55, 0.07), transparent 60%),
     radial-gradient(900px 560px at 108% 112%, rgba(199, 69, 46, 0.06), transparent 55%),
@@ -17,31 +25,204 @@
 }
 .reversi a { color: #d4af37; text-decoration: none; }
 .reversi a:hover { color: #e8c65a; }
+.reversi button { -webkit-tap-highlight-color: transparent; }
+.reversi button:focus-visible { outline: 2px solid #e8c65a; outline-offset: 2px; }
+
+/* Visually hidden, still read by screen readers. */
+.rv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @keyframes rv-fadeUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-@keyframes rv-cellInA { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: scale(1); } }
-@keyframes rv-cellInB { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: scale(1); } }
-@keyframes rv-discIn { 0% { opacity: 0; transform: translateY(-16px) scale(1.3); } 55% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+@keyframes rv-cellInA { from { opacity: 0; transform: scale(0.7); } }
+@keyframes rv-cellInB { from { opacity: 0; transform: scale(0.7); } }
+@keyframes rv-discIn { 0% { opacity: 0; transform: translateY(-16px) scale(1.3); } 55% { opacity: 1; } }
 @keyframes rv-ringPulse { 0%, 100% { transform: scale(1); opacity: 0.7; } 50% { transform: scale(1.14); opacity: 1; } }
-@keyframes rv-cardPulse { 0%, 100% { box-shadow: 0 0 0 1px rgba(212,175,55,0.35), 0 0 16px rgba(212,175,55,0.10); } 50% { box-shadow: 0 0 0 1px rgba(212,175,55,0.65), 0 0 30px rgba(212,175,55,0.28); } }
+@keyframes rv-cardGlow { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 @keyframes rv-comboPop { 0% { opacity: 0; transform: translate(-50%,-30%) scale(0.7); } 18% { opacity: 1; transform: translate(-50%,-50%) scale(1.1); } 75% { opacity: 1; transform: translate(-50%,-56%) scale(1); } 100% { opacity: 0; transform: translate(-50%,-75%) scale(1); } }
 @keyframes rv-petalFall { 0% { transform: translateY(-30px) rotate(0deg); opacity: 0; } 8% { opacity: 0.95; } 100% { transform: translateY(110vh) rotate(560deg); opacity: 0.15; } }
 @keyframes rv-dialogIn { from { opacity: 0; transform: translateY(18px) scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes rv-scrimIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes rv-spin { to { transform: rotate(360deg); } }
+@keyframes rv-noticeIn { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+/* A disc turning over: edge-on at the half-way point, where the old face
+   (rv-flipOld) gives way to the new one. */
+@keyframes rv-flip {
+  0% { transform: perspective(480px) rotateY(0deg); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  49.99% { transform: perspective(480px) rotateY(90deg); }
+  50% { transform: perspective(480px) rotateY(-90deg); animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1); }
+  100% { transform: perspective(480px) rotateY(0deg); }
+}
+@keyframes rv-flipOld { 0%, 49.99% { opacity: 1; } 50%, 100% { opacity: 0; } }
 
-/* Board cell — base look in CSS so :hover can tint over it. */
+/* ---------------- Board ---------------- */
+
+.rv-board {
+  padding: clamp(10px, 2vw, 18px);
+  border-radius: 18px;
+  background: repeating-linear-gradient(104deg, rgba(0,0,0,0.10) 0 2px, transparent 2px 9px), linear-gradient(160deg,#42301c,#2a1b0d 60%,#1c1108);
+  box-shadow: 0 24px 70px rgba(0,0,0,0.65), inset 0 1px 0 rgba(232,198,90,0.22), inset 0 0 0 1px rgba(0,0,0,0.55);
+}
+.rv-board__inner { padding: 8px; border: 1px solid rgba(212,175,55,0.32); border-radius: 10px; background: #0d0906; }
+.rv-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; width: min(86vw, 60vh, 536px); }
+
 .rv-cell {
   position: relative;
+  display: block;
   aspect-ratio: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   border-radius: 4px;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  appearance: none;
+  touch-action: manipulation;
   background: linear-gradient(180deg, #1b130c, #140d08);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.03), inset 0 0 0 1px rgba(0,0,0,0.35);
+  animation: rv-cellInA 0.55s cubic-bezier(0.16,1,0.3,1) var(--cd, 0ms) backwards;
 }
-.rv-cell--valid { cursor: pointer; }
-.rv-cell--valid:hover { background: #221812; }
+.rv-grid--b .rv-cell { animation-name: rv-cellInB; }
+.rv-cell--valid[aria-disabled="false"] { cursor: pointer; }
+.rv-cell--valid[aria-disabled="false"]:hover { background: #221812; }
+.reversi .rv-cell:focus-visible { outline: 2px solid #e8c65a; outline-offset: -2px; z-index: 1; }
+.rv-cell--last { box-shadow: inset 0 0 0 1.5px rgba(232,198,90,0.75), inset 0 0 14px rgba(212,175,55,0.22); }
 
-/* Buttons — hover-dependent bits live here so inline styles stay static. */
+.rv-rank, .rv-file { position: absolute; font-size: 10px; line-height: 1; color: rgba(212,175,55,0.5); pointer-events: none; }
+.rv-rank { top: 3px; left: 5px; }
+.rv-file { bottom: 2px; right: 5px; }
+
+.rv-ring {
+  position: absolute; inset: 27%;
+  border: 2px solid rgba(212,175,55,0.55); border-radius: 50%;
+  box-shadow: 0 0 12px rgba(212,175,55,0.25);
+  animation: rv-ringPulse 1.7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.rv-disc { position: absolute; inset: 9%; display: block; border-radius: 50%; pointer-events: none; }
+.rv-face--black {
+  background: var(--rv-face-b);
+  border: 1px solid #3a332c;
+  box-shadow: 0 3px 5px rgba(0,0,0,0.55), inset 0 2px 5px rgba(255,255,255,0.16), inset 0 -4px 7px rgba(0,0,0,0.6);
+}
+.rv-face--white {
+  background: var(--rv-face-w);
+  border: 1px solid #b8a67e;
+  box-shadow: 0 3px 5px rgba(0,0,0,0.55), inset 0 2px 5px rgba(255,255,255,0.7), inset 0 -4px 7px rgba(0,0,0,0.25);
+}
+.rv-disc--in { animation: rv-discIn 0.5s cubic-bezier(0.34,1.56,0.64,1) var(--d, 0ms) backwards; }
+.rv-disc--flip { animation: rv-flip 0.55s linear var(--d, 0ms) backwards; }
+/* The colour the disc had before: covers it until the flip is edge-on. */
+.rv-disc__old { position: absolute; inset: -1px; border-radius: 50%; opacity: 0; animation: rv-flipOld 0.55s linear var(--d, 0ms) backwards; }
+.rv-disc__old.rv-face--black { box-shadow: inset 0 2px 5px rgba(255,255,255,0.16), inset 0 -4px 7px rgba(0,0,0,0.6); }
+.rv-disc__old.rv-face--white { box-shadow: inset 0 2px 5px rgba(255,255,255,0.7), inset 0 -4px 7px rgba(0,0,0,0.25); }
+
+/* ---------------- Game screen ---------------- */
+
+.rv-screen { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding: clamp(16px,3vw,32px) 20px 40px; }
+.rv-topbar { width: min(1080px,100%); display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+.rv-topbar__right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rv-wordmark { font-family: 'Shippori Mincho', serif; font-size: 18px; letter-spacing: 0.3em; text-indent: 0.3em; color: #f1e8d6; }
+.rv-mode { font-size: 11px; letter-spacing: 0.16em; color: #d4af37; padding: 6px 12px; border: 1px solid rgba(212,175,55,0.3); border-radius: 999px; white-space: nowrap; }
+.rv-pill { height: 42px; padding: 0 18px; border-radius: 999px; font-size: 14px; }
+.rv-pill--sm { height: 36px; padding: 0 14px; font-size: 13px; }
+.rv-pill--off { opacity: 0.45; text-decoration: line-through; }
+.rv-pill:disabled { opacity: 0.35; cursor: not-allowed; }
+.rv-layout { display: flex; flex-wrap: wrap; gap: 26px; justify-content: center; align-items: flex-start; width: min(1080px,100%); }
+.rv-side { display: flex; flex-direction: column; gap: 14px; flex: 1 1 300px; min-width: 280px; max-width: 560px; }
+
+.rv-card {
+  position: relative;
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 16px; border-radius: 14px;
+  background: linear-gradient(180deg,#211913,#191310);
+  border: 1px solid rgba(228,208,168,0.12);
+  transition: border-color 0.3s;
+}
+.rv-card--active { border-color: rgba(212,175,55,0.55); }
+/* The turn glow: a static shadow whose opacity breathes (no repaint per frame). */
+.rv-card--active::after {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(212,175,55,0.65), 0 0 30px rgba(212,175,55,0.28);
+  animation: rv-cardGlow 2s ease-in-out infinite;
+}
+
+.rv-timebar { height: 6px; border-radius: 999px; background: rgba(228,208,168,0.1); overflow: hidden; }
+.rv-timebar > i {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg,#b8892a,#e8c65a);
+  transform: translateX(calc((var(--p, 1) - 1) * 100%));
+  transition: transform 1s linear;
+}
+.rv-timebar--low > i { background: linear-gradient(90deg,#a02f1e,#e0704f); }
+
+.rv-log { list-style: none; margin: 0; padding: 0; max-height: 250px; overflow-y: auto; }
+.rv-log > li { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid rgba(228,208,168,0.06); font-size: 13px; }
+
+.rv-notice-live { position: absolute; left: 0; right: 0; top: 0; height: 0; z-index: 6; pointer-events: none; }
+.rv-notice {
+  position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
+  max-width: 92%; padding: 8px 16px; border-radius: 999px;
+  background: rgba(13,9,6,0.94); border: 1px solid rgba(212,175,55,0.45);
+  color: #e8c65a; font-size: 13px; text-align: center;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  animation: rv-noticeIn 0.3s cubic-bezier(0.16,1,0.3,1) both;
+}
+.rv-combo {
+  position: absolute; left: 50%; top: 44%; transform: translate(-50%,-50%);
+  font-family: 'Shippori Mincho', serif; font-size: clamp(28px,4vw,42px); font-weight: 700;
+  color: #e8c65a; text-shadow: 0 0 24px rgba(212,175,55,0.6), 0 2px 6px rgba(0,0,0,0.8);
+  letter-spacing: 0.06em; pointer-events: none; z-index: 5; white-space: nowrap;
+  animation: rv-comboPop 1.6s cubic-bezier(0.16,1,0.3,1) both;
+}
+
+/* Connection notices above the board / inside the lobby card. */
+.rv-banner {
+  width: min(1080px,100%); box-sizing: border-box;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+  margin-bottom: 16px; padding: 10px 16px; border-radius: 12px;
+  background: rgba(212,175,55,0.08); border: 1px solid rgba(212,175,55,0.35);
+  color: #e8c65a; font-size: 13px;
+}
+.rv-banner--alert { background: rgba(199,69,46,0.10); border-color: rgba(199,69,46,0.45); color: #e0836c; }
+.rv-banner__dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; animation: rv-cardGlow 1.2s ease-in-out infinite; }
+.rv-banner > button { margin-left: auto; height: 34px; padding: 0 16px; border-radius: 999px; font-size: 13px; }
+
+.rv-toast {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60;
+  max-width: min(520px, 92vw); padding: 12px 20px; border-radius: 12px;
+  background: #1c1510; border: 1px solid rgba(212,175,55,0.4); color: #f1e8d6; font-size: 14px; text-align: center;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.6);
+}
+.rv-toast--error { border-color: rgba(199,69,46,0.55); color: #e0836c; }
+
+/* ---------------- Dialogs ---------------- */
+
+.rv-scrim {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center; padding: 24px; overflow: hidden;
+  background: rgba(10,7,4,0.75);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  animation: rv-scrimIn 0.35s both;
+}
+.rv-dialog {
+  position: relative; overflow: hidden; box-sizing: border-box;
+  background: linear-gradient(180deg,#241b12,#191310);
+  border-radius: 20px; padding: 34px;
+  animation: rv-dialogIn 0.5s cubic-bezier(0.16,1,0.3,1) both;
+}
+.rv-dialog__kanji { position: absolute; font-family: 'Shippori Mincho', serif; line-height: 1; pointer-events: none; }
+.rv-petal {
+  position: absolute; top: -30px; width: 10px; height: 16px;
+  border-radius: 50% 50% 45% 55%/60% 60% 40% 40%;
+  background: linear-gradient(180deg,#e8c65a,#a87d20);
+  opacity: 0; pointer-events: none;
+  animation: rv-petalFall linear infinite;
+}
+
+/* ---------------- Buttons ---------------- */
+
 .rv-cta {
   border: 1px solid #8f6f1d;
   background: linear-gradient(180deg, #e8c65a, #c49a2c);
@@ -62,9 +243,9 @@
   color: #cfc2ab;
   font-family: 'Zen Kaku Gothic New', sans-serif;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 0.2s, color 0.2s, opacity 0.2s;
 }
-.rv-ghost:hover { border-color: #d4af37; color: #e8c65a; }
+.rv-ghost:hover:not(:disabled) { border-color: #d4af37; color: #e8c65a; }
 
 .rv-danger {
   background: transparent;
@@ -72,11 +253,40 @@
   color: #d0705a;
   font-family: 'Zen Kaku Gothic New', sans-serif;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 0.2s, color 0.2s;
 }
 .rv-danger:hover { border-color: #c7452e; color: #e0836c; }
 
-/* Difficulty / mode choice card */
+/* ---------------- Menu ---------------- */
+
+.rv-menu { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; padding: 24px 24px 44px; animation: rv-fadeUp 0.5s cubic-bezier(0.16,1,0.3,1) both; }
+/* Back button and suite name share a row; the name stays centred on the page. */
+.rv-menu__top { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.rv-menu__top > button { justify-self: start; height: 38px; padding: 0 16px; border-radius: 999px; font-size: 13px; white-space: nowrap; }
+.rv-menu__suite { font-family: 'Shippori Mincho', serif; font-size: 12px; letter-spacing: 0.5em; text-indent: 0.5em; color: #9a8c72; text-transform: uppercase; white-space: nowrap; }
+.rv-section { width: min(940px,100%); }
+/* The main button stays reachable: when the menu is taller than the window it
+   sticks to the bottom edge instead of hiding below the fold. A soft dark halo
+   (no hard edges, so it is invisible when nothing scrolls under it) keeps the
+   button readable over whatever passes beneath. */
+.rv-menu__cta {
+  position: sticky; bottom: 0; z-index: 5;
+  width: 100%; display: flex; justify-content: center;
+  padding: 24px 0 max(14px, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.rv-menu__cta::before {
+  content: ''; position: absolute; z-index: -1;
+  inset: 0 max(0px, calc(50% - 330px));
+  background: radial-gradient(ellipse closest-side at 50% 58%, #0e0a08 62%, rgba(14,10,8,0));
+}
+.rv-menu__cta > button { pointer-events: auto; max-width: 100%; height: 58px; padding: 0 52px; border-radius: 999px; font-size: 19px; letter-spacing: 0.08em; }
+/* Keyboard focus is never left hidden behind the stuck button: the browser
+   scrolls a focused control clear of it. */
+.rv-menu button, .rv-menu input { scroll-margin-bottom: 88px; }
+.rv-section__label { font-family: 'Shippori Mincho', serif; font-size: 12px; letter-spacing: 0.32em; color: #9a8c72; text-transform: uppercase; margin-bottom: 12px; }
+.rv-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+
 .rv-choice {
   position: relative;
   overflow: hidden;
@@ -87,7 +297,50 @@
   cursor: pointer;
   color: #cfc2ab;
   font-family: 'Zen Kaku Gothic New', sans-serif;
+  background: linear-gradient(180deg,#211913,#191310);
+  border: 1px solid rgba(228,208,168,0.12);
   transition: transform 0.2s cubic-bezier(0.16,1,0.3,1), border-color 0.2s;
 }
-.rv-choice:hover { transform: translateY(-3px); border-color: rgba(212,175,55,0.45); }
-.rv-choice--online:hover { border-color: rgba(212,175,55,0.6); }
+.rv-choice:hover:not(:disabled) { transform: translateY(-3px); border-color: rgba(212,175,55,0.45); }
+.rv-choice--online { background: linear-gradient(180deg, rgba(212,175,55,0.10), rgba(212,175,55,0.02)), linear-gradient(180deg,#211913,#191310); border-color: rgba(212,175,55,0.28); }
+.rv-choice--online:hover:not(:disabled) { border-color: rgba(212,175,55,0.6); }
+.rv-choice:disabled { cursor: not-allowed; opacity: 0.5; }
+.rv-choice__ring { position: absolute; inset: 0; border-radius: 14px; pointer-events: none; border: 1px solid #d4af37; box-shadow: 0 0 26px rgba(212,175,55,0.22), inset 0 0 18px rgba(212,175,55,0.08); opacity: 0; transition: opacity 0.25s; }
+.rv-choice[aria-pressed="true"] .rv-choice__ring { opacity: 1; }
+.rv-choice__kanji { position: absolute; right: 0; top: -12px; font-family: 'Shippori Mincho', serif; font-size: 88px; line-height: 1; color: rgba(212,175,55,0.08); pointer-events: none; }
+.rv-choice__eyebrow { font-size: 11px; letter-spacing: 0.18em; color: #9a8c72; }
+.rv-choice--online .rv-choice__eyebrow { color: #d4af37; }
+.rv-choice__label { font-family: 'Shippori Mincho', serif; font-size: 24px; font-weight: 600; color: #f1e8d6; margin-top: 10px; }
+
+.rv-swatches { display: flex; flex-wrap: wrap; gap: 14px; }
+.rv-options { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.rv-option { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.rv-option__label { font-size: 12px; letter-spacing: 0.14em; color: #9a8c72; text-transform: uppercase; }
+.rv-seg { height: 36px; padding: 0 16px; border-radius: 999px; font-size: 13px; }
+.rv-seg[aria-pressed="true"] { border-color: #d4af37; color: #241a08; background: linear-gradient(180deg,#e8c65a,#c49a2c); }
+.rv-seg[aria-pressed="true"]:hover { color: #241a08; }
+.rv-marks { font-size: 13px; color: #9a8c72; }
+.rv-marks b { color: #e8c65a; font-weight: 500; }
+
+/* ---------------- Small screens ---------------- */
+
+@media (max-width: 640px) {
+  .rv-menu { padding: 16px 16px 36px; }
+  /* The suite name would run into the back button: let the button speak for both. */
+  .rv-menu__suite { display: none; }
+  .rv-choices { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .rv-choice { padding: 14px; min-height: 84px; }
+  .rv-choice--online { grid-column: 1 / -1; min-height: 72px; }
+  .rv-menu__cta > button { width: 100%; padding: 0 28px; }
+  .rv-choice__kanji { font-size: 64px; top: -8px; }
+  .rv-choice__label { font-size: 20px; margin-top: 6px; }
+  .rv-swatches { gap: 10px; }
+  .rv-screen { padding: 14px 12px 32px; }
+  .rv-board { padding: 8px; border-radius: 14px; }
+  .rv-board__inner { padding: 5px; }
+  .rv-grid { width: min(calc(100vw - 52px), 60vh, 536px); }
+  .rv-topbar { margin-bottom: 14px; }
+  .rv-wordmark { font-size: 16px; letter-spacing: 0.22em; text-indent: 0.22em; }
+  .rv-side { min-width: 0; flex-basis: 100%; }
+  .rv-dialog { padding: 24px; }
+}

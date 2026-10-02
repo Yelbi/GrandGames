@@ -28,10 +28,15 @@ const DIRS: ReadonlyArray<readonly [number, number]> = [
 
 export const other = (p: Player): Player => (p === 'p1' ? 'p2' : 'p1');
 
-/** Standard opening: the four central discs. */
-export function initialBoard(): Board {
+/**
+ * Standard opening: the four central discs. `black` is the player who holds
+ * the black discs (E4 and D5) and therefore moves first — p1 unless an online
+ * room is alternating colours between matches.
+ */
+export function initialBoard(black: Player = 'p1'): Board {
+  const white = other(black);
   const b: Board = Array(CELLS).fill(null);
-  b[27] = 'p2'; b[28] = 'p1'; b[35] = 'p1'; b[36] = 'p2';
+  b[27] = white; b[28] = black; b[35] = black; b[36] = white;
   return b;
 }
 

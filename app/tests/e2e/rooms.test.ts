@@ -106,6 +106,17 @@ describe.each(GAMES)('salas: $name', (g) => {
     await s.a.next((m) => m.t === `${g.p}room` && (m.room as Room).players.every((p) => p.connected));
   });
 
+  it('si otra conexión reclama el asiento, la anterior recibe el aviso antes de cerrarse', async () => {
+    const s = await started();
+    s.b.mark();
+    const b2 = await connect();
+    b2.send({ t: `${g.p}rejoin`, code: s.code, token: s.tokenB });
+    await b2.next(is(`${g.p}joined`));
+    // Sin el aviso, la conexión vieja (otra pestaña) volvería a reclamarlo en bucle.
+    const told = await s.b.next(is(`${g.p}error`));
+    expect(told.code).toBe('REPLACED');
+  });
+
   it('un token falso no recupera ningún asiento', async () => {
     const s = await started();
     const x = await connect();

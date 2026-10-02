@@ -34,7 +34,7 @@ export const reversiHub = createHub<Player, RvPlayer, ReversiRoom, Msg>({
         return;
       case 'resign':
         if (room.phase !== 'playing') return;
-        room.finishByForfeit(player.slot, 'Abandonó el duelo.');
+        room.resign(player.slot);
         hub.broadcastGame(room);
         return;
     }

@@ -1,11 +1,57 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useId, useRef } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { Board, Player } from '../../shared/reversi';
+import { audio } from '../audio/engine';
+import { useSound } from '../audio/useSound';
 import { ReversiBoard } from './ReversiBoard';
 import { discAvatar, historyDot } from './skins';
 import type { SkinId } from './skins';
-import type { HistEntry, Result } from './useReversiGame';
+import type { HistEntry } from './useReversiGame';
 
-/** Presentational game screen — driven by the solo hook or by the online room. */
+/* ============================================================
+   Reversi — the game screen (presentational).
+   Driven by the solo/local hook or by the online room; it knows
+   nothing about bots or sockets. Everything is in COLOUR terms:
+   p1 = black, p2 = white.
+   ============================================================ */
+
+export interface PlayerCard {
+  name: string;
+  /** Shown under the name while it is this colour's turn. */
+  sub?: string;
+  score: number;
+  skin: SkinId;
+}
+
+/** The dialog behind the top-left button: a real pause, or (online) just a menu. */
+export interface GameMenu {
+  button: string;
+  open: boolean;
+  eyebrow: string;
+  kanji: string;
+  title: string;
+  text: string;
+  resumeLabel: string;
+  onOpen: () => void;
+  onClose: () => void;
+  /** Start the same game over (not offered in an online duel). */
+  onRestart?: () => void;
+  resignLabel: string;
+  onResign: () => void;
+}
+
+export interface GameEnd {
+  tone: 'win' | 'lose' | 'draw';
+  eyebrow: string;
+  kanji: string;
+  title: string;
+  msg?: string;
+  petals: boolean;
+  rematchLabel: string;
+  onRematch: () => void;
+  onMenu: () => void;
+}
+
 export interface ReversiGameView {
   board: Board | null;
   validSet: ReadonlySet<number>;
@@ -13,6 +59,7 @@ export interface ReversiGameView {
   whiteSkin: SkinId;
   flipInfo: Record<number, number>;
   newInfo: Record<number, number>;
+  lastMove: number | null;
   introGen: number;
   showCoords: boolean;
   interactive: boolean;
@@ -20,81 +67,177 @@ export interface ReversiGameView {
 
   modeLabel: string;
   moveNum: number;
-
+  /** Colour to move. */
   turn: Player;
-  p1Name: string;
-  p2Name: string;
-  p1Sub?: string;
-  p2Sub?: string;
-  p1Score: number;
-  p2Score: number;
+  black: PlayerCard;
+  white: PlayerCard;
 
-  timer: number;
+  /** Seconds left in the turn, or null when playing without a clock. */
+  timer: number | null;
   turnSeconds: number;
 
   history: HistEntry[];
-
+  /** The last move left the other side without a move (they passed). */
+  lastPassed?: boolean;
   comboShow: boolean;
   comboText: string;
+  /** Short announcement over the board (a pass, a move played by the clock). */
+  notice: string | null;
+  /** Connection notices and the like, shown above the board. */
+  banner?: ReactNode;
 
-  showPause: boolean;
-  onPauseOpen: () => void;
-  onResume: () => void;
-  onRestart: () => void;
-  onResign: () => void;
-  /** Online: no unilateral restart of a live duel. */
-  hideRestart?: boolean;
+  /** Take back a move (solo / local only). */
+  onUndo?: () => void;
+  canUndo?: boolean;
+  undoTitle?: string;
 
-  result: Result | null;
-  resigned: boolean;
-  winPetals: boolean;
-  endMsg?: string;
-  onRematch: () => void;
-  onMenu: () => void;
+  menu: GameMenu;
+  end: GameEnd | null;
 }
 
-const panelCard = (active: boolean): CSSProperties => ({
-  display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', borderRadius: 14,
-  background: 'linear-gradient(180deg,#211913,#191310)',
-  border: `1px solid ${active ? 'rgba(212,175,55,0.55)' : 'rgba(228,208,168,0.12)'}`,
-  animation: active ? 'rv-cardPulse 2s ease-in-out infinite' : 'none',
-  transition: 'border-color 0.3s',
-});
+const SERIF = "'Shippori Mincho',serif";
+
+/** Disc and result sounds. Silent on a new game or an undo (the move count doesn't grow). */
+function useGameSounds(moveNum: number, flips: number, passed: boolean, end: GameEnd | null): void {
+  const prevMove = useRef(moveNum);
+  useEffect(() => {
+    const prev = prevMove.current;
+    prevMove.current = moveNum;
+    if (moveNum <= prev) return;
+    audio.play('rvPlace');
+    if (flips) audio.play('rvFlip', flips);
+    if (passed) audio.play('rvPass');
+    // Only a new move should sound; `flips` and `passed` describe that same move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moveNum]);
+
+  const tone = end?.tone;
+  useEffect(() => {
+    if (tone === 'win') audio.play('win');
+    else if (tone === 'lose') audio.play('lose');
+  }, [tone]);
+}
+
+/** A modal dialog: named, focused on open, closes with Escape, keeps Tab inside. */
+function RvDialog({ heading, headingSize, eyebrow, accent, kanji, kanjiStyle, onEscape, border, glow, width, backdrop, children }: {
+  heading: string;
+  headingSize: number;
+  eyebrow: string;
+  accent: string;
+  kanji: string;
+  kanjiStyle: CSSProperties;
+  onEscape?: () => void;
+  border: string;
+  glow: string;
+  width: number;
+  backdrop?: ReactNode;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  const panel = useRef<HTMLDivElement | null>(null);
+  const escape = useRef(onEscape);
+  escape.current = onEscape;
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    panel.current?.querySelector<HTMLElement>('button')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { escape.current?.(); return; }
+      if (e.key !== 'Tab' || !panel.current) return;
+      const items = panel.current.querySelectorAll<HTMLElement>('button:not([disabled])');
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      else if (!panel.current.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      previous?.focus?.();
+    };
+  }, []);
+
+  return (
+    <div className="rv-scrim">
+      {backdrop}
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="rv-dialog"
+        style={{ width: `min(${width}px,92vw)`, border: `1px solid ${border}`, boxShadow: `0 30px 80px rgba(0,0,0,0.7), 0 0 60px ${glow}` }}
+      >
+        <span className="rv-dialog__kanji" aria-hidden="true" style={kanjiStyle}>{kanji}</span>
+        <div style={{ fontFamily: SERIF, fontSize: 12, letterSpacing: '0.3em', textTransform: 'uppercase', color: accent }}>{eyebrow}</div>
+        <div id={titleId} style={{ fontFamily: SERIF, fontSize: headingSize, fontWeight: headingSize > 36 ? 700 : 600, color: '#f1e8d6', marginTop: 8, lineHeight: 1.1 }}>{heading}</div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Card({ card, black, active }: { card: PlayerCard; black: boolean; active: boolean }) {
+  return (
+    <div className={`rv-card${active ? ' rv-card--active' : ''}`}>
+      <span style={discAvatar(card.skin, black, 40)} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+        <span style={{ fontFamily: SERIF, fontSize: 16, color: '#f1e8d6', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{card.name}</span>
+        {active && card.sub && <span style={{ fontSize: 12, color: black ? '#e8c65a' : '#9a8c72' }}>{card.sub}</span>}
+      </div>
+      <span style={{ marginLeft: 'auto', fontFamily: SERIF, fontSize: 36, fontWeight: 700, color: '#f1e8d6', lineHeight: 1 }}>{card.score}</span>
+    </div>
+  );
+}
 
 export function ReversiGame(v: ReversiGameView) {
-  const showEnd = v.result != null;
-  const activeP1 = v.turn === 'p1' && !showEnd && !v.showPause;
-  const activeP2 = v.turn === 'p2' && !showEnd && !v.showPause;
-  const low = v.timer <= 10;
-  const timerPct = Math.max(0, Math.min(100, (v.timer / v.turnSeconds) * 100));
+  const sound = useSound();
+  useGameSounds(v.moveNum, Object.keys(v.flipInfo).length, !!v.lastPassed, v.end);
 
-  const isWin = v.result === 'win', isLose = v.result === 'lose';
+  const live = !v.end && !v.menu.open;
+  const low = v.timer != null && v.timer <= 10;
+  const timerPct = v.timer == null ? 1 : Math.max(0, Math.min(1, v.timer / v.turnSeconds));
+
+  const end = v.end;
+  const isWin = end?.tone === 'win', isLose = end?.tone === 'lose';
   const accent = isWin ? '#d4af37' : isLose ? '#c7452e' : '#9a8c72';
 
-  const petals = isWin && v.winPetals
+  const petals = end && isWin && end.petals
     ? Array.from({ length: 16 }, (_, k) => (
-        <span key={k} style={{
-          position: 'absolute', left: ((k * 61) % 100) + '%', top: -30, width: 10, height: 16,
-          borderRadius: '50% 50% 45% 55%/60% 60% 40% 40%', background: 'linear-gradient(180deg,#e8c65a,#a87d20)',
-          opacity: 0, pointerEvents: 'none', animation: `rv-petalFall ${5 + (k % 4)}s linear ${(k * 0.37).toFixed(2)}s infinite`,
-        }} />
+        <span key={k} className="rv-petal" style={{ left: ((k * 61) % 100) + '%', animationDuration: `${5 + (k % 4)}s`, animationDelay: `${(k * 0.37).toFixed(2)}s` }} />
       ))
     : null;
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: 'clamp(16px,3vw,32px) 20px 40px', animation: 'rv-fadeUp 0.4s cubic-bezier(0.16,1,0.3,1) both' }}>
+    <div className="rv-screen" style={{ animation: 'rv-fadeUp 0.4s cubic-bezier(0.16,1,0.3,1) both' }}>
       {/* Top bar */}
-      <div style={{ width: 'min(1080px,100%)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
-        <button type="button" className="rv-ghost" onClick={v.onPauseOpen} style={{ height: 42, padding: '0 18px', borderRadius: 999, fontSize: 14 }}>‖ Pausa</button>
-        <div style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 18, letterSpacing: '0.3em', textIndent: '0.3em', color: '#f1e8d6' }}>REVERSI</div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontSize: 11, letterSpacing: '0.16em', color: '#d4af37', padding: '6px 12px', border: '1px solid rgba(212,175,55,0.3)', borderRadius: 999 }}>{v.modeLabel}</span>
+      <div className="rv-topbar">
+        <button type="button" className="rv-ghost rv-pill" onClick={v.menu.onOpen}>{v.menu.button}</button>
+        <div className="rv-wordmark">REVERSI</div>
+        <div className="rv-topbar__right">
+          <span className="rv-mode">{v.modeLabel}</span>
           <span style={{ fontSize: 12, color: '#9a8c72' }}>Jugada {v.moveNum}</span>
+          {v.onUndo && (
+            <button type="button" className="rv-ghost rv-pill rv-pill--sm" onClick={v.onUndo} disabled={!v.canUndo} title={v.undoTitle}>↶ Deshacer</button>
+          )}
+          <button
+            type="button"
+            className={`rv-ghost rv-pill rv-pill--sm${sound.sfx ? '' : ' rv-pill--off'}`}
+            onClick={sound.toggleSfx}
+            aria-pressed={sound.sfx}
+            aria-label={sound.sfx ? 'Sonido: activado' : 'Sonido: desactivado'}
+            title={sound.sfx ? 'Sonido: activado' : 'Sonido: desactivado'}
+          >
+            ♪
+          </button>
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 26, justifyContent: 'center', alignItems: 'flex-start', width: 'min(1080px,100%)' }}>
-        {/* Board + combo */}
+      {v.banner}
+
+      <div className="rv-layout">
+        {/* Board + overlays */}
         <div style={{ position: 'relative' }}>
           <ReversiBoard
             board={v.board}
@@ -103,108 +246,113 @@ export function ReversiGame(v: ReversiGameView) {
             whiteSkin={v.whiteSkin}
             flipInfo={v.flipInfo}
             newInfo={v.newInfo}
+            lastMove={v.lastMove}
+            moveKey={v.moveNum}
             introGen={v.introGen}
             showCoords={v.showCoords}
             interactive={v.interactive}
             onPlay={v.onPlay}
           />
-          {v.comboShow && (
-            <div style={{ position: 'absolute', left: '50%', top: '44%', transform: 'translate(-50%,-50%)', fontFamily: "'Shippori Mincho',serif", fontSize: 'clamp(28px,4vw,42px)', fontWeight: 700, color: '#e8c65a', textShadow: '0 0 24px rgba(212,175,55,0.6), 0 2px 6px rgba(0,0,0,0.8)', letterSpacing: '0.06em', pointerEvents: 'none', animation: 'rv-comboPop 1.6s cubic-bezier(0.16,1,0.3,1) both', zIndex: 5, whiteSpace: 'nowrap' }}>{v.comboText}</div>
-          )}
+          <div role="status" aria-live="polite" className="rv-notice-live">
+            {v.notice && <div className="rv-notice">{v.notice}</div>}
+          </div>
+          {v.comboShow && <div className="rv-combo" aria-hidden="true">{v.comboText}</div>}
         </div>
 
         {/* Side panel */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 300px', minWidth: 280, maxWidth: 560 }}>
-          <div style={panelCard(activeP1)}>
-            <span style={discAvatar(v.blackSkin, true, 40)} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-              <span style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 16, color: '#f1e8d6' }}>{v.p1Name}</span>
-              {activeP1 && v.p1Sub && <span style={{ fontSize: 12, color: '#e8c65a' }}>{v.p1Sub}</span>}
-            </div>
-            <span style={{ marginLeft: 'auto', fontFamily: "'Shippori Mincho',serif", fontSize: 36, fontWeight: 700, color: '#f1e8d6', lineHeight: 1 }}>{v.p1Score}</span>
-          </div>
+        <div className="rv-side">
+          <Card card={v.black} black active={live && v.turn === 'p1'} />
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 16px', borderRadius: 14, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(228,208,168,0.1)' }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 11, letterSpacing: '0.2em', color: '#9a8c72' }}>TIEMPO DE TURNO</span>
-              <span style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 20, color: low ? '#e0704f' : '#e8c65a' }}>{v.timer}s</span>
+          {v.timer != null && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 16px', borderRadius: 14, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(228,208,168,0.1)' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 11, letterSpacing: '0.2em', color: '#9a8c72' }}>TIEMPO DE TURNO</span>
+                <span style={{ fontFamily: SERIF, fontSize: 20, color: low ? '#e0704f' : '#e8c65a' }}>{v.timer}s</span>
+              </div>
+              <div className={`rv-timebar${low ? ' rv-timebar--low' : ''}`}>
+                <i style={{ '--p': timerPct } as CSSProperties} />
+              </div>
             </div>
-            <div style={{ height: 6, borderRadius: 999, background: 'rgba(228,208,168,0.1)', overflow: 'hidden' }}>
-              <div style={{ height: '100%', width: timerPct + '%', borderRadius: 999, background: low ? 'linear-gradient(90deg,#a02f1e,#e0704f)' : 'linear-gradient(90deg,#b8892a,#e8c65a)', transition: 'width 1s linear, background 0.4s' }} />
-            </div>
-          </div>
+          )}
 
-          <div style={panelCard(activeP2)}>
-            <span style={discAvatar(v.whiteSkin, false, 40)} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-              <span style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 16, color: '#f1e8d6' }}>{v.p2Name}</span>
-              {activeP2 && v.p2Sub && <span style={{ fontSize: 12, color: '#9a8c72' }}>{v.p2Sub}</span>}
-            </div>
-            <span style={{ marginLeft: 'auto', fontFamily: "'Shippori Mincho',serif", fontSize: 36, fontWeight: 700, color: '#f1e8d6', lineHeight: 1 }}>{v.p2Score}</span>
-          </div>
+          <Card card={v.white} black={false} active={live && v.turn === 'p2'} />
 
           {/* History */}
           <div style={{ borderRadius: 14, background: 'linear-gradient(180deg,#1c1510,#171009)', border: '1px solid rgba(228,208,168,0.1)', overflow: 'hidden' }}>
-            <div style={{ padding: '12px 16px 10px', fontFamily: "'Shippori Mincho',serif", fontSize: 12, letterSpacing: '0.28em', color: '#9a8c72', textTransform: 'uppercase', borderBottom: '1px solid rgba(228,208,168,0.08)' }}>Registro · 記録</div>
-            <div style={{ maxHeight: 250, overflowY: 'auto' }}>
-              {v.history.length === 0 ? (
-                <div style={{ padding: '18px 16px', fontSize: 13, color: '#6e6250' }}>Aún no hay jugadas.</div>
-              ) : (
-                v.history.map((h, k) => (
-                  <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 16px', borderBottom: '1px solid rgba(228,208,168,0.06)', fontSize: 13 }}>
+            <div style={{ padding: '12px 16px 10px', fontFamily: SERIF, fontSize: 12, letterSpacing: '0.28em', color: '#9a8c72', textTransform: 'uppercase', borderBottom: '1px solid rgba(228,208,168,0.08)' }}>Registro · 記録</div>
+            {v.history.length === 0 ? (
+              <div style={{ padding: '18px 16px', fontSize: 13, color: '#6e6250' }}>Aún no hay jugadas.</div>
+            ) : (
+              <ol className="rv-log">
+                {v.history.map((h, k) => (
+                  <li key={v.history.length - k}>
                     <span style={{ color: '#6e6250', fontSize: 12, width: 20 }}>{String(h.num).padStart(2, '0')}</span>
                     <span style={historyDot(h.p === 'p1')} />
                     <span style={{ color: '#cfc2ab', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{h.text}</span>
-                    <span style={{ marginLeft: 'auto', color: '#d4af37', fontSize: 12 }}>{h.pass ? 'paso' : '+' + h.flips}</span>
-                  </div>
-                ))
-              )}
-            </div>
+                    <span style={{ marginLeft: 'auto', color: '#d4af37', fontSize: 12, whiteSpace: 'nowrap' }}>
+                      {h.auto && <span title="Jugada automática: se agotó el tiempo">⏱<span className="rv-sr"> tiempo agotado</span> </span>}
+                      {h.pass ? 'paso' : '+' + h.flips}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Pause dialog */}
-      {v.showPause && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'rgba(10,7,4,0.72)', backdropFilter: 'blur(6px)', animation: 'rv-scrimIn 0.3s both' }}>
-          <div style={{ width: 'min(420px,92vw)', background: 'linear-gradient(180deg,#241b12,#191310)', border: '1px solid rgba(212,175,55,0.35)', borderRadius: 18, padding: 32, boxShadow: '0 30px 80px rgba(0,0,0,0.7)', position: 'relative', overflow: 'hidden', animation: 'rv-dialogIn 0.45s cubic-bezier(0.16,1,0.3,1) both' }}>
-            <span style={{ position: 'absolute', right: -8, top: -34, fontFamily: "'Shippori Mincho',serif", fontSize: 150, lineHeight: 1, color: 'rgba(212,175,55,0.06)', pointerEvents: 'none' }}>静</span>
-            <div style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 12, letterSpacing: '0.3em', color: '#d4af37', textTransform: 'uppercase' }}>Pausa · 静</div>
-            <div style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 32, fontWeight: 600, color: '#f1e8d6', marginTop: 8 }}>Un respiro</div>
-            <div style={{ fontSize: 14, color: '#9a8c72', marginTop: 8, lineHeight: 1.5 }}>El tablero espera en silencio.</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 26 }}>
-              <button type="button" className="rv-cta" onClick={v.onResume} style={{ height: 50, borderRadius: 999, fontSize: 16 }}>Reanudar</button>
-              {!v.hideRestart && (
-                <button type="button" className="rv-ghost" onClick={v.onRestart} style={{ height: 48, borderRadius: 999, fontSize: 14 }}>Reiniciar partida</button>
-              )}
-              <button type="button" className="rv-danger" onClick={v.onResign} style={{ height: 48, borderRadius: 999, fontSize: 14 }}>Abandonar</button>
-            </div>
+      {/* Menu / pause dialog */}
+      {v.menu.open && !end && (
+        <RvDialog
+          width={420}
+          border="rgba(212,175,55,0.35)"
+          glow="rgba(0,0,0,0)"
+          onEscape={v.menu.onClose}
+          heading={v.menu.title}
+          headingSize={32}
+          eyebrow={v.menu.eyebrow}
+          accent="#d4af37"
+          kanji={v.menu.kanji}
+          kanjiStyle={{ fontSize: 150, top: -34, right: -8, color: 'rgba(212,175,55,0.06)' }}
+        >
+          <div style={{ fontSize: 14, color: '#9a8c72', marginTop: 8, lineHeight: 1.5 }}>{v.menu.text}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 26 }}>
+            <button type="button" className="rv-cta" onClick={v.menu.onClose} style={{ height: 50, borderRadius: 999, fontSize: 16 }}>{v.menu.resumeLabel}</button>
+            {v.menu.onRestart && (
+              <button type="button" className="rv-ghost" onClick={v.menu.onRestart} style={{ height: 48, borderRadius: 999, fontSize: 14 }}>Reiniciar partida</button>
+            )}
+            <button type="button" className="rv-danger" onClick={v.menu.onResign} style={{ height: 48, borderRadius: 999, fontSize: 14 }}>{v.menu.resignLabel}</button>
           </div>
-        </div>
+        </RvDialog>
       )}
 
       {/* End dialog */}
-      {showEnd && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'rgba(10,7,4,0.75)', backdropFilter: 'blur(6px)', overflow: 'hidden', animation: 'rv-scrimIn 0.35s both' }}>
-          {petals}
-          <div style={{ width: 'min(440px,92vw)', position: 'relative', overflow: 'hidden', background: 'linear-gradient(180deg,#241b12,#191310)', border: `1px solid ${isWin ? 'rgba(212,175,55,0.5)' : isLose ? 'rgba(199,69,46,0.45)' : 'rgba(228,208,168,0.25)'}`, borderRadius: 20, padding: 34, boxShadow: `0 30px 80px rgba(0,0,0,0.7), 0 0 60px ${isWin ? 'rgba(212,175,55,0.15)' : isLose ? 'rgba(199,69,46,0.12)' : 'rgba(0,0,0,0.3)'}`, animation: 'rv-dialogIn 0.5s cubic-bezier(0.16,1,0.3,1) both' }}>
-            <span style={{ position: 'absolute', right: -10, top: -36, fontFamily: "'Shippori Mincho',serif", fontSize: 170, lineHeight: 1, color: 'rgba(212,175,55,0.07)', pointerEvents: 'none' }}>{isWin ? '勝' : isLose ? '敗' : '和'}</span>
-            <div style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 12, letterSpacing: '0.3em', textTransform: 'uppercase', color: accent }}>{isWin ? '勝利 · Victoria' : isLose ? '敗北 · Derrota' : '引分 · Empate'}</div>
-            <div style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 42, fontWeight: 700, color: '#f1e8d6', marginTop: 8, lineHeight: 1.1 }}>{isWin ? 'Victoria' : isLose ? 'Derrota' : 'Empate'}</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 18, padding: '14px 18px', borderRadius: 12, background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(228,208,168,0.1)' }}>
-              <span style={discAvatar(v.blackSkin, true, 28)} />
-              <span style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 26, color: '#f1e8d6' }}>{v.p1Score}</span>
-              <span style={{ flex: 1, textAlign: 'center', fontSize: 12, letterSpacing: '0.2em', color: '#6e6250' }}>FICHAS</span>
-              <span style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 26, color: '#f1e8d6' }}>{v.p2Score}</span>
-              <span style={discAvatar(v.whiteSkin, false, 28)} />
-            </div>
-            <div style={{ fontSize: 14, color: '#9a8c72', marginTop: 14, lineHeight: 1.55 }}>{v.endMsg}</div>
-            <div style={{ display: 'flex', gap: 12, marginTop: 26 }}>
-              <button type="button" className="rv-cta" onClick={v.onRematch} style={{ flex: 1, height: 50, borderRadius: 999, fontSize: 16 }}>Revancha</button>
-              <button type="button" className="rv-ghost" onClick={v.onMenu} style={{ flex: 1, height: 50, borderRadius: 999, fontSize: 15 }}>Menú</button>
-            </div>
+      {end && (
+        <RvDialog
+          width={440}
+          border={isWin ? 'rgba(212,175,55,0.5)' : isLose ? 'rgba(199,69,46,0.45)' : 'rgba(228,208,168,0.25)'}
+          glow={isWin ? 'rgba(212,175,55,0.15)' : isLose ? 'rgba(199,69,46,0.12)' : 'rgba(0,0,0,0.3)'}
+          backdrop={petals}
+          heading={end.title}
+          headingSize={42}
+          eyebrow={end.eyebrow}
+          accent={accent}
+          kanji={end.kanji}
+          kanjiStyle={{ fontSize: 170, top: -36, right: -10, color: 'rgba(212,175,55,0.07)' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 18, padding: '14px 18px', borderRadius: 12, background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(228,208,168,0.1)' }}>
+            <span style={discAvatar(v.blackSkin, true, 28)} />
+            <span style={{ fontFamily: SERIF, fontSize: 26, color: '#f1e8d6' }}>{v.black.score}</span>
+            <span style={{ flex: 1, textAlign: 'center', fontSize: 12, letterSpacing: '0.2em', color: '#6e6250' }}>FICHAS</span>
+            <span style={{ fontFamily: SERIF, fontSize: 26, color: '#f1e8d6' }}>{v.white.score}</span>
+            <span style={discAvatar(v.whiteSkin, false, 28)} />
           </div>
-        </div>
+          {end.msg && <div style={{ fontSize: 14, color: '#9a8c72', marginTop: 14, lineHeight: 1.55 }}>{end.msg}</div>}
+          <div style={{ display: 'flex', gap: 12, marginTop: 26 }}>
+            <button type="button" className="rv-cta" onClick={end.onRematch} style={{ flex: 1, height: 50, borderRadius: 999, fontSize: 16 }}>{end.rematchLabel}</button>
+            <button type="button" className="rv-ghost" onClick={end.onMenu} style={{ flex: 1, height: 50, borderRadius: 999, fontSize: 15 }}>Menú</button>
+          </div>
+        </RvDialog>
       )}
     </div>
   );

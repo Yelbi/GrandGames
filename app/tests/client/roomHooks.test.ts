@@ -40,6 +40,7 @@ interface HookState {
   room: { code: string; players: Array<{ connected: boolean }> } | null;
   error: string | null;
   joinRoom: (code: string, name: string) => void;
+  setReady: (ready: boolean) => void;
   leave: () => void;
 }
 
@@ -91,6 +92,30 @@ describe.each(HOOKS)('hook de sala: $name', (g) => {
     expect(b.result.current.room).toBeNull();
     await waitFor(() => expect(a.result.current.room?.players).toHaveLength(1));
 
+    a.unmount();
+    b.unmount();
+  }, 15_000);
+
+  it('pulsar algo mientras se reconecta no hace perder el asiento', async () => {
+    const a = renderHook(() => g.use());
+    const b = renderHook(() => g.use());
+    act(() => g.create(a.result.current));
+    await waitFor(() => expect(a.result.current.room?.code).toBeTruthy());
+    act(() => g.join(b.result.current, a.result.current.room!.code));
+    await waitFor(() => expect(a.result.current.room?.players).toHaveLength(2));
+
+    // Corte de red en B. Mientras espera el reintento, B (que no sabe que se cayó)
+    // pulsa un botón: antes eso abría una conexión nueva SIN reclamar el asiento y
+    // cancelaba el reintento → B quedaba "conectado" pero fuera de la sala.
+    const bSocket = sockets[sockets.length - 1];
+    act(() => bSocket.close());
+    await waitFor(() => expect(b.result.current.reconnecting).toBe(true));
+    act(() => b.result.current.setReady(true));
+
+    await waitFor(() => expect(a.result.current.room?.players.every((p) => p.connected)).toBe(true), { timeout: 5_000 });
+    expect(b.result.current.reconnecting).toBe(false);
+    expect(b.result.current.status).toBe('open');
+    expect(b.result.current.room?.code).toBe(a.result.current.room!.code);
     a.unmount();
     b.unmount();
   }, 15_000);

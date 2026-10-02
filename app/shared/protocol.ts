@@ -10,6 +10,13 @@ import type { Board as C4Board, Player as C4Player } from './cuatro';
 
 export type RoomPhase = 'lobby' | 'playing' | 'finished';
 
+/**
+ * How long the server holds a seat after an unexpected disconnect. Must outlast
+ * the client's retry schedule (8 attempts, exponential backoff ≈ 40 s). Shared
+ * so the client can show the rival's countdown.
+ */
+export const RECONNECT_GRACE_MS = 45_000;
+
 export interface PlayerInfo {
   slot: PlayerSlotId;
   name: string;
@@ -72,24 +79,51 @@ export interface RvRoomSnapshot {
   phase: RoomPhase;
   hostSlot: Player;
   players: RvPlayerInfo[];
+  /**
+   * Seat that plays black (and so moves first) in the current match — or, in
+   * the lobby, in the next one. Colours alternate between matches of a room.
+   * Absent from older servers: p1.
+   */
+  black?: Player;
 }
+
+/**
+ * How a match ended: the board filled up, neither side could move, a player
+ * resigned, left the room, or let the clock run out twice in a row.
+ */
+export type RvEndKind = 'full' | 'nomoves' | 'resign' | 'left' | 'timeout';
 
 export interface RvGameResult {
   /** Winning slot, or null on a draw. */
   winner: Player | null;
+  /** Neutral one-line text (clients that know `kind` word it per player). */
   reason: string;
+  kind?: RvEndKind;
+  /** Who resigned / left / ran out of time. */
+  by?: Player;
+}
+
+export interface RvLastMove {
+  i: number;
+  flipped: number[];
+  by: Player;
+  /** Played by the server because `by` ran out of time. */
+  auto?: boolean;
 }
 
 export interface RvGameSnapshot {
   phase: 'playing' | 'finished';
+  /** Cells hold the SEAT that owns each disc; `black` says which seat is black. */
   board: Board;
   turn: Player;
   moveNum: number;
   scores: { p1: number; p2: number };
   timer: number;
   turnSeconds: number;
+  /** Seat playing black this match (absent from older servers: p1). */
+  black?: Player;
   /** Last move (for the flip animation), or null at the opening. */
-  last: { i: number; flipped: number[]; by: Player } | null;
+  last: RvLastMove | null;
   /** Set when the last transition forced a side to pass. */
   passedBy?: Player | null;
   skins: { p1: SkinId; p2: SkinId };

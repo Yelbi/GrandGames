@@ -2,8 +2,10 @@
    Levanta: servicios simulados (Upstash) + servidor de juego + Vite dev, y juega:
    1) una partida clasificada de Buscaminas en solitario hasta ganar y comprueba que
       el servidor la acepta (verificada por repetición) y aparece en la clasificación;
-   2) Buscaminas cooperativo y Reversi online entre dos pestañas (incl. "Salir");
-   3) una ronda online de 4 en línea entre dos pestañas: solo el anfitrión empieza y
+   2) Buscaminas cooperativo entre dos pestañas (incl. "Salir");
+   3) Reversi: dos jugadores en el mismo dispositivo, y un duelo online entre dos
+      pestañas en el que uno recarga la página y vuelve a su asiento;
+   4) una ronda online de 4 en línea entre dos pestañas: solo el anfitrión empieza y
       "Siguiente ronda" necesita a los dos jugadores.
    Uso: npm run test:browser   (BROWSER=chrome para usar Chrome en vez de Edge) */
 
@@ -173,12 +175,53 @@ async function reversiOnline(browser: Browser, url: string): Promise<void> {
   for (const p of [ana, beto]) await p.getByRole('button', { name: /Estoy listo/ }).click();
   await ana.getByRole('button', { name: 'Comenzar duelo' }).click();
 
-  await ana.locator('.rv-cell--valid').first().click();
-  await beto.locator('.rv-cell--valid').first().waitFor();
+  const myMove = (p: Page) => p.locator('.rv-cell--valid[aria-disabled="false"]').first();
+  await myMove(ana).click();
+  await myMove(beto).waitFor();
   step('Ana (negras) juega y le toca a Beto');
+
+  // Recargar la página a mitad del duelo no es abandonarlo: Beto vuelve a su asiento.
+  await beto.reload();
+  await myMove(beto).waitFor({ timeout: 10_000 });
+  assert.equal(await beto.getByText('Elige tu desafío').count(), 0, 'tras recargar no debe caer en el menú');
+  await myMove(beto).click();
+  await myMove(ana).waitFor();
+  step('Beto recarga la página, vuelve directo al duelo y juega; le toca a Ana');
+
+  await ana.getByRole('button', { name: /Menú/ }).click();
+  await ana.getByRole('button', { name: 'Abandonar duelo' }).click();
+  await ana.getByText('Abandonaste el duelo.').waitFor();
+  await beto.getByText('Tu rival abandonó el duelo.').waitFor();
+  step('Ana abandona: cada uno lee el resultado desde su lado');
 
   await ana.context().close();
   await beto.context().close();
+}
+
+async function reversiLocal(browser: Browser, url: string): Promise<void> {
+  const page = await newPlayer(browser, url, 'Ana');
+  await page.getByRole('button', { name: 'Jugar ahora' }).nth(1).click();
+  await page.getByRole('button', { name: /Local/ }).click();
+  await page.getByRole('button', { name: 'Comenzar partida' }).click();
+  await page.getByText('2 JUGADORES · LOCAL').waitFor();
+  assert.equal(await page.title(), 'GrandGames · Reversi');
+
+  await page.locator('.rv-cell--valid').first().click();
+  await page.getByText('Turno de las blancas').waitFor();
+  await sleep(2_500); // un bot ya habría contestado
+  assert.equal(await page.getByText('Jugada 1', { exact: true }).isVisible(), true, 'en local no juega ningún bot');
+  step('las negras juegan y nadie mueve por las blancas');
+
+  await page.locator('.rv-cell--valid').first().click();
+  await page.getByText('Jugada 2', { exact: true }).waitFor();
+  await page.getByText('Turno de las negras').waitFor();
+  step('las blancas juegan en el mismo dispositivo y el turno vuelve a las negras');
+
+  await page.getByRole('button', { name: /Pausa/ }).click();
+  await page.getByRole('button', { name: 'Abandonar' }).click();
+  await page.getByRole('dialog', { name: 'Ganan las blancas' }).waitFor();
+  step('abandonan las negras: el resultado nombra al color ganador');
+  await page.context().close();
 }
 
 async function main(): Promise<void> {
@@ -211,6 +254,8 @@ async function main(): Promise<void> {
     await soloRanked(browser, url, game.http);
     console.log('Buscaminas · cooperativo');
     await buscaminasCoop(browser, url);
+    console.log('Reversi · dos jugadores en el mismo dispositivo');
+    await reversiLocal(browser, url);
     console.log('Reversi · online');
     await reversiOnline(browser, url);
     console.log('4 en línea · online');

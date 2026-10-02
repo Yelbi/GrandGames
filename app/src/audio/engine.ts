@@ -9,7 +9,9 @@
 
 export type SfxName =
   | 'flagOn' | 'flagOff' | 'reveal' | 'open' | 'explode' | 'bigExplode'
-  | 'win' | 'lose' | 'click' | 'start';
+  | 'win' | 'lose' | 'click' | 'start'
+  // Reversi: a disc set down, discs turning over, a forced pass.
+  | 'rvPlace' | 'rvFlip' | 'rvPass';
 
 type Win = typeof window & { webkitAudioContext?: typeof AudioContext };
 
@@ -68,6 +70,16 @@ class AudioEngine {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     this.noiseBuffer = buf;
     return true;
+  }
+
+  /**
+   * Get the effects ready without starting the music: creating the audio context
+   * takes a noticeable moment, better spent on a menu click than on the first
+   * move of a game. For the games that have no music of their own.
+   */
+  prime(): void {
+    this.ensure();
+    if (this.ctx?.state === 'suspended') void this.ctx.resume();
   }
 
   /** Call from the first user gesture: resumes audio and starts the music. */
@@ -219,6 +231,22 @@ class AudioEngine {
         break;
       case 'start':
         this.tone({ freq: 300, slideTo: 900, dur: 0.18, type: 'triangle', gain: 0.2 });
+        break;
+      case 'rvPlace':
+        // A lacquer disc set down on wood: a short, low knock.
+        this.noise({ dur: 0.05, gain: 0.16, lpFrom: 2200, lpTo: 500 });
+        this.tone({ freq: 210, slideTo: 130, dur: 0.09, type: 'sine', gain: 0.3 });
+        break;
+      case 'rvFlip': {
+        // One soft tick per turned disc (up to six), in step with the flip wave.
+        const n = Math.min(6, Math.max(1, count));
+        for (let k = 0; k < n; k++) {
+          this.tone({ freq: 620 + k * 55, dur: 0.05, type: 'triangle', gain: 0.09, when: t + 0.14 + k * 0.095 });
+        }
+        break;
+      }
+      case 'rvPass':
+        this.tone({ freq: 440, slideTo: 330, dur: 0.16, type: 'sine', gain: 0.14 });
         break;
     }
   }

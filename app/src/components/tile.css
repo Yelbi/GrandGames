@@ -1,0 +1,95 @@
+/* ============================================================
+   Tile — Minesweeper cell styles.
+   Classes, not inline styles: tiles with identical classes share
+   one computed style in the browser's style cache, so a style
+   recalc over hundreds of tiles (an animation, a class on the
+   board, panning the endless board) costs ~10x less than when
+   each tile carried its own inline declarations.
+   Size: set --tile-px on the board (one value for every tile), or
+   use a size class (ds-tile--sm/md/lg) for a standalone tile.
+   ============================================================ */
+
+.ds-tile {
+  --tp: var(--tile-px, var(--tile-md));
+  --ring: 0 0 0 2px var(--neon-cyan), 0 0 12px rgba(25, 227, 255, 0.65);
+  width: var(--tp);
+  height: var(--tp);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--r-tile);
+  cursor: default;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: calc(var(--tp) * 0.5);
+  line-height: 1;
+  position: relative;
+  transition: transform var(--dur-fast) var(--ease-snap);
+  outline: none;
+  outline-offset: 0;
+  /* revealed (empty / numbered) — the default face */
+  background: var(--cell-down);
+  border: 1px solid var(--line-soft);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.ds-tile--sm { --tile-px: var(--tile-sm); }
+.ds-tile--md { --tile-px: var(--tile-md); }
+.ds-tile--lg { --tile-px: var(--tile-lg); }
+
+/* Hidden and flagged: the raised block. */
+.ds-tile--hidden {
+  cursor: pointer;
+  background: linear-gradient(180deg, var(--cell-up-2), var(--cell-up));
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-inset-tile);
+}
+.ds-tile--exploded {
+  background: radial-gradient(circle at 50% 45%, var(--neon-red), #2a0410 80%);
+  border: 1px solid color-mix(in srgb, var(--neon-red) 60%, transparent);
+  box-shadow: 0 0 22px rgba(255, 59, 92, 0.7), inset 0 0 12px rgba(255, 59, 92, 0.5);
+}
+.ds-tile--mine {
+  border: 1px solid color-mix(in srgb, var(--neon-red) 35%, transparent);
+  box-shadow: none;
+}
+/* Game over: this flag was on a safe cell. */
+.ds-tile--wrongflag {
+  border: 1px dashed color-mix(in srgb, var(--neon-red) 70%, transparent);
+  box-shadow: none;
+}
+
+/* Co-op / versus: neon edge of the player who revealed/flagged it. */
+.ds-tile--own-p1 { outline: 2px solid color-mix(in srgb, var(--player-1) 70%, transparent); outline-offset: -1px; }
+.ds-tile--own-p2 { outline: 2px solid color-mix(in srgb, var(--player-2) 70%, transparent); outline-offset: -1px; }
+
+/* Keyboard cursor ring, composed onto each face's own shadow. */
+.ds-tile--cursor { z-index: 2; box-shadow: var(--ring); }
+.ds-tile--cursor.ds-tile--hidden { box-shadow: var(--shadow-inset-tile), var(--ring); }
+.ds-tile--cursor.ds-tile--revealed { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), var(--ring); }
+.ds-tile--cursor.ds-tile--exploded { box-shadow: 0 0 22px rgba(255, 59, 92, 0.7), inset 0 0 12px rgba(255, 59, 92, 0.5), var(--ring); }
+
+/* ---- Content glyphs (glow via text-shadow: cheaper than filter: drop-shadow) ---- */
+.ds-tile__flag { color: var(--flag); text-shadow: 0 0 6px var(--flag); font-size: calc(var(--tp) * 0.5); }
+.ds-tile__flag--dim { text-shadow: none; opacity: 0.45; }
+.ds-tile__x {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--neon-red);
+  text-shadow: 0 0 6px var(--neon-red);
+  font-size: calc(var(--tp) * 0.62);
+}
+.ds-tile__mine { color: var(--mine); text-shadow: 0 0 8px var(--mine); font-size: calc(var(--tp) * 0.5); }
+.ds-tile--exploded .ds-tile__mine { color: #fff; }
+.ds-tile__num { color: var(--n); text-shadow: 0 0 10px color-mix(in srgb, var(--n) 55%, transparent); }
+.ds-tile__num--1 { --n: var(--num-1); }
+.ds-tile__num--2 { --n: var(--num-2); }
+.ds-tile__num--3 { --n: var(--num-3); }
+.ds-tile__num--4 { --n: var(--num-4); }
+.ds-tile__num--5 { --n: var(--num-5); }
+.ds-tile__num--6 { --n: var(--num-6); }
+.ds-tile__num--7 { --n: var(--num-7); }
+.ds-tile__num--8 { --n: var(--num-8); }

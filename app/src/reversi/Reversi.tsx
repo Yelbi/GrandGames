@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './reversi.css';
+import type { GameAppProps } from '../games/types';
 import { ReversiMenu } from './ReversiMenu';
 import { ReversiGame } from './ReversiGame';
 import { ReversiOnline } from './ReversiOnline';
@@ -21,7 +22,8 @@ type Screen = 'menu' | 'game' | 'online';
  * flow: menu → solo game (vs bot), or menu → online (create/join a real room).
  * Solo and online feed the same presentational board (ReversiGame).
  */
-export function Reversi({ onExit, playerName }: { onExit: () => void; playerName: string }) {
+export function Reversi({ profile, invite, onInviteUsed, onExit }: GameAppProps) {
+  const playerName = profile.displayName;
   const [screen, setScreen] = useState<Screen>('menu');
   const [skin, setSkin] = useState<SkinId>('clasica');
   const game = useReversiGame(TURN_SECONDS);
@@ -34,6 +36,17 @@ export function Reversi({ onExit, playerName }: { onExit: () => void; playerName
   };
   const createOnline = (chosenSkin: SkinId) => { online.createRoom(playerName, chosenSkin); setScreen('online'); };
   const joinOnline = (code: string, chosenSkin: SkinId) => { online.joinRoom(code, playerName, chosenSkin); setScreen('online'); };
+
+  // Opened from an invite link (#/reversi?sala=CODE): join that room once
+  // (the disc design can still be changed in the lobby).
+  const inviteUsedRef = useRef(false);
+  useEffect(() => {
+    if (!invite || inviteUsedRef.current) return;
+    inviteUsedRef.current = true;
+    online.joinRoom(invite, playerName, skin);
+    setScreen('online');
+    onInviteUsed();
+  }, [invite, online, playerName, skin, onInviteUsed]);
 
   const soloToMenu = () => { game.stop(); setScreen('menu'); };
   const onlineToMenu = () => setScreen('menu');

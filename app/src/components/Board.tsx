@@ -33,6 +33,8 @@ export function Board({ cells = [], size = 'md', framed = true, tilePx, onCell, 
         display: 'grid',
         gridTemplateColumns: `repeat(${cols}, ${px}px)`,
         gap: 'var(--tile-gap)',
+        // One size for every tile (inherited): tiles carry no inline style.
+        ['--tile-px' as string]: `${px}px`,
       }}
     >
       {cells.flatMap((row, r) =>
@@ -42,8 +44,6 @@ export function Board({ cells = [], size = 'md', framed = true, tilePx, onCell, 
             state={cell.state}
             value={cell.value}
             owner={cell.owner}
-            size={size}
-            sizePx={tilePx}
             // Only allocate handlers when the board is interactive — passing
             // stable `undefined` lets memoized Tiles skip re-rendering.
             onClick={onCell ? (e) => onCell(r, c, e) : undefined}

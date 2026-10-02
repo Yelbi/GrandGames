@@ -184,17 +184,21 @@ export function chord(state: InfiniteState, r: number, c: number): InfiniteRevea
   const acc: InfiniteRevealResult = { changed: false, hitMine: false, cellsOpened: 0, gameOver: false };
   if (state.status !== 'playing') return acc;
   if (!isRevealed(state, r, c) || isMine(state, r, c)) return acc;
+  // A 0 normally has no hidden neighbours — unless a flood hit FLOOD_CAP and
+  // stopped there. Its neighbours are all safe, so pressing it resumes the
+  // opening (no flags needed).
   const adj = adjacentAt(state, r, c);
-  if (adj === 0) return acc;
 
+  // Una mina ya explotada (vida perdida) es una mina conocida: cuenta como
+  // bandera, porque no se le puede poner una encima.
   let flagsAround = 0;
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       if (dr === 0 && dc === 0) continue;
-      if (isFlagged(state, r + dr, c + dc)) flagsAround++;
+      if (isFlagged(state, r + dr, c + dc) || isExploded(state, r + dr, c + dc)) flagsAround++;
     }
   }
-  if (flagsAround !== adj) return acc;
+  if (adj > 0 && flagsAround !== adj) return acc;
 
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
@@ -236,7 +240,10 @@ export function viewRect(
       const b = bits(state, r, c);
       if (b & EXPLODED) { row.push({ s: 'exploded' }); continue; }
       if (b & REVEALED) { row.push({ s: 'revealed', v: adjacentAt(state, r, c) }); continue; }
-      if (b & FLAGGED) { row.push({ s: 'flagged' }); continue; }
+      if (b & FLAGGED) {
+        row.push(revealMines && !isMine(state, r, c) ? { s: 'wrongflag' } : { s: 'flagged' });
+        continue;
+      }
       if (revealMines && isMine(state, r, c)) { row.push({ s: 'mine' }); continue; }
       row.push({ s: 'hidden' });
     }

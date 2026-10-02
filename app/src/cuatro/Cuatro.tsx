@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import './cuatro.css';
+import type { GameAppProps } from '../games/types';
 import { CuatroMenu } from './CuatroMenu';
 import type { BestOf } from './CuatroMenu';
 import { CuatroGame } from './CuatroGame';
@@ -19,14 +20,25 @@ type Screen = 'menu' | 'game' | 'online';
 /**
  * 4 en línea — top-level shell launched from the GrandGames hub. Owns the
  * screen flow (menu → solo game, or menu → online). Solo and online feed the
- * same presentational CuatroGame. Online (Phase 2) plugs a WebSocket room in.
+ * same presentational CuatroGame; online plugs the WebSocket room in.
  */
-export function Cuatro({ onExit, playerName }: { onExit: () => void; playerName: string }) {
+export function Cuatro({ profile, invite, onInviteUsed, onExit }: GameAppProps) {
+  const playerName = profile.displayName;
   const [screen, setScreen] = useState<Screen>('menu');
   const [theme, setTheme] = useState<ThemeId>('clasico');
   const [bestOf, setBestOf] = useState<BestOf>(3);
   const game = useCuatroGame();
   const online = useCuatroRoom();
+
+  // Opened from an invite link (#/cuatro?sala=CODE): join that room once.
+  const inviteUsedRef = useRef(false);
+  useEffect(() => {
+    if (!invite || inviteUsedRef.current) return;
+    inviteUsedRef.current = true;
+    online.joinRoom(invite, playerName);
+    setScreen('online');
+    onInviteUsed();
+  }, [invite, online, playerName, onInviteUsed]);
 
   const playBot = (dif: AiLevel) => { game.start(dif); setScreen('game'); };
   const backToMenu = () => { game.stop(); setScreen('menu'); };

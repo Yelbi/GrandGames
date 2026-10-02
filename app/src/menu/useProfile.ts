@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { exchangeGoogleCredential } from '../net/leaderboard';
 
 /**
  * Player identity shared across GrandGames and the games it launches.
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 const NAME_KEY = 'grandgames.name';
 const PROFILE_KEY = 'grandgames.profile';
+const SESSION_KEY = 'grandgames.session';
 const BUSCAMINAS_NAME_KEY = 'buscaminas.name';
 
 export interface GoogleProfile {
@@ -28,8 +30,15 @@ export interface Profile {
   /** Google account, or null when playing as a guest. */
   google: GoogleProfile | null;
   signedIn: boolean;
+  /**
+   * Server session backing the Google sign-in (the server verified the
+   * account). Sent with scores so the name stays reserved to this account.
+   * Null for guests, or while the server couldn't be reached.
+   */
+  session: string | null;
   setName: (value: string) => void;
-  setGoogle: (profile: GoogleProfile) => void;
+  /** Sign in with the decoded profile; the credential is verified by the server. */
+  setGoogle: (profile: GoogleProfile, credential?: string) => void;
   signOut: () => void;
 }
 
@@ -60,9 +69,31 @@ function persistName(value: string): void {
   }
 }
 
+function readSession(): string | null {
+  try {
+    return localStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(session: string | null): void {
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, session);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Same cap the server applies to names (a Google full name can be longer). */
+const MAX_NAME = 20;
+
 export function useProfile(): Profile {
   const [google, setGoogleState] = useState<GoogleProfile | null>(readGoogle);
   const [name, setNameState] = useState<string>(() => readName(readGoogle()));
+  // Only meaningful while signed in with Google.
+  const [session, setSession] = useState<string | null>(() => (readGoogle() ? readSession() : null));
 
   // Keep the display name mirrored to both keys whenever it changes.
   useEffect(() => {
@@ -73,14 +104,24 @@ export function useProfile(): Profile {
     setNameState(value);
   }, []);
 
-  const setGoogle = useCallback((profile: GoogleProfile) => {
+  const setGoogle = useCallback((profile: GoogleProfile, credential?: string) => {
     try {
       localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
     } catch {
       /* ignore */
     }
     setGoogleState(profile);
-    setNameState(profile.name || 'Jugador');
+    setNameState((profile.name || 'Jugador').slice(0, MAX_NAME));
+    writeSession(null);
+    setSession(null);
+    // The decoded profile is only for display: the server verifies the token
+    // itself and returns the session that actually protects the name.
+    if (credential) {
+      void exchangeGoogleCredential(credential).then((s) => {
+        writeSession(s);
+        setSession(s);
+      });
+    }
   }, []);
 
   const signOut = useCallback(() => {
@@ -89,6 +130,8 @@ export function useProfile(): Profile {
     } catch {
       /* ignore */
     }
+    writeSession(null);
+    setSession(null);
     setGoogleState(null);
   }, []);
 
@@ -97,6 +140,7 @@ export function useProfile(): Profile {
     displayName: name.trim() || 'Jugador',
     google,
     signedIn: !!google,
+    session: google ? session : null,
     setName,
     setGoogle,
     signOut,

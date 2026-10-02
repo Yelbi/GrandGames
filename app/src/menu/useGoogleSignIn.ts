@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GoogleProfile } from './useProfile';
+import { DEFAULT_GOOGLE_CLIENT_ID } from '../../shared/google';
 
 /**
- * Renders the official Google Identity Services (GIS) button and decodes the
- * returned credential entirely on the client — there is no backend. The GIS
+ * Renders the official Google Identity Services (GIS) button. The returned
+ * credential is decoded here only for display (name/avatar); the raw token is
+ * handed on so the game server can verify it and reserve the name. The GIS
  * script is loaded from index.html and may take a moment to appear, so we poll
  * for it. If it never shows up (e.g. an unauthorized origin like `file://`),
  * `failed` flips true and the caller shows a hint instead.
  */
 
-const DEFAULT_CLIENT_ID = '347026454543-vriql1tegud96512auibr4pnmqg37je4.apps.googleusercontent.com';
 export const GOOGLE_CLIENT_ID: string =
-  (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || DEFAULT_CLIENT_ID;
+  (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || DEFAULT_GOOGLE_CLIENT_ID;
 
 interface GsiId {
   initialize(config: {
@@ -58,7 +59,8 @@ function decodeCredential(credential: string): GoogleProfile | null {
 export function useGoogleSignIn(options: {
   /** Render the button only while signed out. */
   active: boolean;
-  onProfile: (profile: GoogleProfile) => void;
+  /** Decoded profile (for display) + the raw id_token (for the server to verify). */
+  onProfile: (profile: GoogleProfile, credential: string) => void;
 }): { buttonRef: (el: HTMLElement | null) => void; failed: boolean } {
   const { active, onProfile } = options;
   const [failed, setFailed] = useState(false);
@@ -77,7 +79,7 @@ export function useGoogleSignIn(options: {
         client_id: GOOGLE_CLIENT_ID,
         callback: (res) => {
           const profile = decodeCredential(res.credential);
-          if (profile) onProfileRef.current(profile);
+          if (profile) onProfileRef.current(profile, res.credential);
         },
         auto_select: false,
       });

@@ -10,6 +10,8 @@ export interface CuatroDialog {
   sub: string;
   primary: string;
   onPrimary: () => void;
+  /** Greys out the primary button (e.g. already voted for the next round). */
+  primaryDisabled?: boolean;
   ghost: string;
   onGhost: () => void;
   score: boolean;
@@ -145,7 +147,7 @@ export function CuatroGame(v: CuatroGameView) {
             )}
             <span style={{ color: '#7d90c4', fontSize: 15, lineHeight: 1.5 }}>{v.dlg.sub}</span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center', marginTop: 8 }}>
-              <button type="button" className="c4-cta" onClick={v.dlg.onPrimary} style={{ height: 50, padding: '0 28px', borderRadius: 12, fontSize: 21 }}>{v.dlg.primary}</button>
+              <button type="button" className="c4-cta" onClick={v.dlg.onPrimary} disabled={v.dlg.primaryDisabled} style={{ height: 50, padding: '0 28px', borderRadius: 12, fontSize: v.dlg.primaryDisabled ? 16 : 21 }}>{v.dlg.primary}</button>
               <button type="button" className="c4-ghost" onClick={v.dlg.onGhost} style={{ height: 50, padding: '0 22px', borderRadius: 12, fontSize: 15, color: '#b9c6ea' }}>{v.dlg.ghost}</button>
             </div>
           </div>

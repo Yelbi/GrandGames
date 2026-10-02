@@ -56,15 +56,22 @@ export function CuatroOnline({ online, theme, playerName, onLeaveToMenu }: { onl
   const leaveToMenu = () => { online.leave(); onLeaveToMenu(); };
   const interactive = !!game && game.phase === 'playing' && !!you && game.turn === you;
 
-  // Keyboard 1–7 during your turn.
+  // Keyboard 1–7 during your turn. The listener is registered once and reads
+  // the CURRENT turn through refs: re-registering it in an effect left a gap
+  // right after "¡Tu turno!" appeared (effects run after paint) in which a
+  // fast key press was silently ignored.
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+  const dropRef = useRef(online.drop);
+  dropRef.current = online.drop;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const n = parseInt(e.key, 10);
-      if (n >= 1 && n <= 7 && interactive) online.drop(n - 1);
+      if (n >= 1 && n <= 7 && interactiveRef.current) dropRef.current(n - 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [interactive, online]);
+  }, []);
 
   if (!room || !you) {
     const title = online.status === 'closed' ? 'Sin conexión' : online.reconnecting ? 'Reconectando…' : 'Conectando con la sala…';
@@ -103,11 +110,17 @@ export function CuatroOnline({ online, theme, playerName, onLeaveToMenu }: { onl
   } else if (game.phase === 'roundover' && game.roundResult) {
     const w = game.roundResult.winner;
     const won = w === you;
+    // Both players must press "Siguiente ronda" (or the server advances after a countdown).
+    const voted = game.nextVotes.includes(you);
+    const rivalVoted = game.nextVotes.some((p) => p !== you);
     dlg = {
       title: won ? 'Ronda ganada' : w === 0 ? 'Ronda en tablas' : 'Ronda perdida',
       color: won ? '#ffd23f' : w === 0 ? '#7d90c4' : '#ff4d4d',
-      sub: `Mejor de ${game.bestOf} · el primero en ganar ${Math.ceil(game.bestOf / 2)} rondas se lleva el duelo.`,
-      primary: 'Siguiente ronda', onPrimary: online.next,
+      sub: `Mejor de ${game.bestOf} · el primero en ganar ${Math.ceil(game.bestOf / 2)} rondas se lleva el duelo.`
+        + (rivalVoted && !voted ? ` ${rivalName} ya está listo.` : ''),
+      primary: voted ? `Esperando a ${rivalName}… ${game.timer}s` : `Siguiente ronda · ${game.timer}s`,
+      onPrimary: online.next,
+      primaryDisabled: voted,
       ghost: 'Salir al menú', onGhost: leaveToMenu, score: true,
     };
   }

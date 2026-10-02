@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppBar } from './ui/AppBar';
 import { Toast } from './ui/Toast';
 import { Badge, Button } from './components';
@@ -8,12 +8,15 @@ import { SoloGame } from './screens/SoloGame';
 import { InfiniteGame } from './screens/InfiniteGame';
 import { OnlineGame } from './screens/OnlineGame';
 import { useRoom } from './net/useRoom';
-import { MULTIPLAYER_ENABLED } from './net/config';
+import { MULTIPLAYER_ENABLED, warmUpServer } from './net/config';
 import { useAudioUnlock } from './audio/useSound';
 import { audio } from './audio/engine';
 import { submitScore } from './net/leaderboard';
+import type { SubmitResult } from './net/leaderboard';
+import type { RankedWin } from './screens/SoloGame';
+import type { GameAppProps } from './games/types';
 import { DEFAULT_CUSTOM, clampCustom } from '../shared/types';
-import type { BoardSpec, DifficultyId, GameMode, PresetId } from '../shared/types';
+import type { BoardSpec, DifficultyId, GameMode } from '../shared/types';
 
 const DIFF_KEY = 'buscaminas.difficulty';
 const CUSTOM_KEY = 'buscaminas.custom';
@@ -35,20 +38,18 @@ function loadCustom(): BoardSpec {
 
 /**
  * Buscaminas — the full game, launched from the GrandGames menu. The player
- * name is owned by GrandGames (useProfile) and passed in; `onExitToMenu`
- * returns to the hub. Background music belongs to this game only.
+ * name is owned by GrandGames (useProfile) and passed in; `onExit` returns to
+ * the hub. Background music belongs to this game only.
  */
-export function BuscaminasApp({
-  name,
-  onName,
-  onExitToMenu,
-}: {
-  name: string;
-  onName: (value: string) => void;
-  onExitToMenu: () => void;
-}) {
+export function BuscaminasApp({ profile, invite, onInviteUsed, onExit }: GameAppProps) {
+  // `session`: server session of the Google sign-in (null for guests) — keeps the name reserved.
+  const { name, setName: onName, session, signedIn } = profile;
   useAudioUnlock();
   const room = useRoom();
+
+  // Render's free plan sleeps: wake the server now so the first ranked ticket
+  // (requested when a solo game opens) doesn't arrive after the first click.
+  useEffect(() => { warmUpServer(); }, []);
   const [difficulty, setDifficulty] = useState<DifficultyId>(loadDifficulty);
   const [custom, setCustom] = useState<BoardSpec>(loadCustom);
   const [view, setView] = useState<'home' | 'solo' | 'infinite'>('home');
@@ -85,21 +86,33 @@ export function BuscaminasApp({
   const create = useCallback((mode: Exclude<GameMode, 'solo'>) => {
     room.clearError();
     setPendingOnline(true);
-    room.createRoom(mode, difficulty, name || 'Jugador', difficulty === 'custom' ? clampCustom(custom) : undefined);
-  }, [room, difficulty, name, custom]);
+    room.createRoom(mode, difficulty, name || 'Jugador', difficulty === 'custom' ? clampCustom(custom) : undefined, session);
+  }, [room, difficulty, name, custom, session]);
 
   const join = useCallback((code: string) => {
     room.clearError();
     setPendingOnline(true);
-    room.joinRoom(code, name || 'Jugador');
-  }, [room, name]);
+    room.joinRoom(code, name || 'Jugador', session);
+  }, [room, name, session]);
 
-  // Stable callback so SoloGame's submit effect doesn't churn (custom boards
-  // aren't ranked, so they submit nothing).
-  const handleSoloWin = useCallback((timeMs: number) => {
-    if (difficulty === 'custom') return;
-    void submitScore(difficulty as PresetId, name || 'Jugador', timeMs);
-  }, [difficulty, name]);
+  // Opened from an invite link (#/buscaminas?sala=CODE): join that room once.
+  const inviteUsedRef = useRef(false);
+  useEffect(() => {
+    if (!invite || inviteUsedRef.current) return;
+    inviteUsedRef.current = true;
+    if (MULTIPLAYER_ENABLED) join(invite);
+    onInviteUsed();
+  }, [invite, join, onInviteUsed]);
+
+  // Stable callback so SoloGame's effects don't churn. Only ranked (preset)
+  // games reach it; the server replays the moves before accepting the time.
+  const handleSoloWin = useCallback(async (win: RankedWin): Promise<SubmitResult> => {
+    const result = await submitScore({ ...win, name: name || 'Jugador', session });
+    if (result.code === 'NAME_TAKEN' && signedIn && !session) {
+      return { ...result, error: 'Tu sesión de Google no se pudo verificar con el servidor: cierra sesión y vuelve a entrar para usar tu nombre.' };
+    }
+    return result;
+  }, [name, session, signedIn]);
 
   // Connection badge for the app bar
   const online = pendingOnline || !!room.room;
@@ -174,7 +187,7 @@ export function BuscaminasApp({
 
   return (
     <div className="app-shell">
-      <AppBar onBack={onExitToMenu} onBrandClick={goMenu} right={connBadge} />
+      <AppBar onBack={onExit} onBrandClick={goMenu} right={connBadge} />
       <main className="app-main">{screen}</main>
       {room.reconnecting && (
         <div className="reconnect-banner" role="status">

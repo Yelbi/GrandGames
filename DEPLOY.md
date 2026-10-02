@@ -106,11 +106,35 @@ guarda datos). Usamos **Upstash Redis** (free, sin tarjeta):
 > "La clasificación global aún no está configurada". El resto del juego funciona igual.
 >
 > El leaderboard se sirve por HTTP desde el mismo servidor de Render, así que también
-> necesita que `VITE_WS_URL` esté puesta en Vercel (paso 3). Es un ranking por honor
-> (sin login): se queda el **mejor tiempo por nombre** en cada dificultad.
+> necesita que `VITE_WS_URL` esté puesta en Vercel (paso 3). Se queda el **mejor
+> tiempo por nombre** en cada dificultad.
 
 Para probarlo en local: arranca el server con las variables, p. ej.
 `UPSTASH_REDIS_REST_URL=... UPSTASH_REDIS_REST_TOKEN=... npm run dev:server`.
+
+---
+
+## 6) Seguridad de la clasificación (obligatorio desde sep 2026)
+
+Los tiempos ya no se aceptan "a pelo": en solitario el servidor entrega un **ticket
+firmado** con la semilla del tablero, y al ganar vuelve a jugar la partida con el
+registro de jugadas antes de aceptarla. Los jugadores con Google **reservan su
+nombre**. Todo eso necesita estas variables **en Render**:
+
+| Variable | Valor | Para qué |
+| --- | --- | --- |
+| `SERVER_SECRET` | una cadena aleatoria larga (≥ 32 caracteres) | Firma los tickets y las sesiones. **Si falta**, se genera una al arrancar y, cada vez que Render duerme el servicio, se pierden las sesiones de Google y los tickets abiertos. |
+| `TRUST_PROXY_HOPS` | `1` | Cuántos proxies hay delante (Render = 1). Sirve para leer la IP real del cliente en los límites de peticiones. En Render ya vale 1 por defecto. |
+| `GOOGLE_CLIENT_ID` | (opcional) | Solo si cambias el Client ID de Google en Vercel (`VITE_GOOGLE_CLIENT_ID`): deben coincidir. |
+| `RATE_LIMIT_PER_MIN` | (opcional, 40 por defecto) | Peticiones HTTP por minuto e IP. |
+
+`render.yaml` ya declara `SERVER_SECRET` con `generateValue: true` (Render la genera
+sola). Si tu servicio se creó antes de este cambio, añádela a mano:
+Render → **buscaminas-ws** → **Environment** → **Add Environment Variable** →
+`SERVER_SECRET` = el resultado de `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+
+> ⚠️ Despliega **a la vez** Vercel y Render: el cliente nuevo envía partidas con
+> ticket y el servidor nuevo ya no acepta el envío antiguo (solo un tiempo).
 
 ---
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Player } from '../../shared/reversi';
 import type { RvRoomSnapshot } from '../../shared/protocol';
+import { currentBase, inviteLink } from '../games/route';
 import { SKINS, SKIN_IDS, discAvatar, discSwatch } from './skins';
 import type { SkinId } from './skins';
 
@@ -22,9 +23,10 @@ export function ReversiLobby({ room, you, onSetSkin, onReady, onStart, onLeave }
 
   const startEnabled = !!me?.isHost && room.players.length === 2 && room.players.every((p) => p.connected && p.ready && p.skin);
 
+  // Copies an invite link: opening it lands straight in this room.
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(room.code);
+      await navigator.clipboard.writeText(inviteLink(currentBase(), 'reversi', room.code));
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch { /* clipboard blocked — code is visible */ }
@@ -46,7 +48,7 @@ export function ReversiLobby({ room, you, onSetSkin, onReady, onStart, onLeave }
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14, borderRadius: 12, background: '#0d0906', border: '1px solid rgba(212,175,55,0.3)', boxShadow: 'inset 0 0 20px rgba(212,175,55,0.06)' }}>
             <span style={{ fontFamily: "'Shippori Mincho',serif", fontSize: 28, letterSpacing: '0.3em', textIndent: '0.3em', color: '#e8c65a' }}>{room.code}</span>
           </div>
-          <button type="button" className="rv-ghost" onClick={copy} style={{ height: 52, padding: '0 20px', borderRadius: 12, fontSize: 14 }}>{copied ? 'Copiado' : 'Copiar'}</button>
+          <button type="button" className="rv-ghost" onClick={copy} style={{ height: 52, padding: '0 20px', borderRadius: 12, fontSize: 14 }}>{copied ? 'Enlace copiado' : 'Copiar enlace'}</button>
         </div>
 
         {/* Skin picker */}

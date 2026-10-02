@@ -37,8 +37,8 @@ export function Input({ label = null, hint = null, prefix = null, tone = 'cyan',
         {prefix && <span style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>{prefix}</span>}
         <input
           {...rest}
-          onFocus={(e) => { setFocused(true); rest.onFocus && rest.onFocus(e); }}
-          onBlur={(e) => { setFocused(false); rest.onBlur && rest.onBlur(e); }}
+          onFocus={(e) => { setFocused(true); rest.onFocus?.(e); }}
+          onBlur={(e) => { setFocused(false); rest.onBlur?.(e); }}
           style={{
             flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent',
             color: 'var(--text-hi)',

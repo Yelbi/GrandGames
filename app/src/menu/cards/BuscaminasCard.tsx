@@ -64,7 +64,7 @@ function MinesweeperMini() {
   );
 }
 
-/** Featured card — the one playable game. "Jugar ahora" launches Buscaminas. */
+/** Menu card for Buscaminas. "Jugar ahora" launches the game. */
 export function BuscaminasCard({ onPlay }: { onPlay: () => void }) {
   return (
     <section

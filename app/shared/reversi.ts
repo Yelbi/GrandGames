@@ -40,7 +40,9 @@ export function initialBoard(): Board {
  * Empty when `i` is occupied or the move is illegal (flips nothing).
  */
 export function flips(board: Board, i: number, p: Player): number[] {
-  if (board[i]) return [];
+  // `i` arrives untyped from the WebSocket: an off-board index (e.g. 64) would
+  // otherwise capture along the edge and grow the array past 64 cells.
+  if (!Number.isInteger(i) || i < 0 || i >= CELLS || board[i]) return [];
   const o = other(p);
   const x = i % SIZE, y = (i / SIZE) | 0;
   const out: number[] = [];
@@ -114,7 +116,11 @@ export function score(board: Board, p: Player): number {
 export interface Scores { p1: number; p2: number; empty: number; }
 export function scores(board: Board): Scores {
   let p1 = 0, p2 = 0, empty = 0;
-  for (const c of board) c === 'p1' ? p1++ : c === 'p2' ? p2++ : empty++;
+  for (const c of board) {
+    if (c === 'p1') p1++;
+    else if (c === 'p2') p2++;
+    else empty++;
+  }
   return { p1, p2, empty };
 }
 

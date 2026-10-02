@@ -18,3 +18,11 @@ services:
       # ALLOWED_ORIGINS = https://buscaminas.vercel.app
       - key: ALLOWED_ORIGINS
         sync: false
+      # Signs ranked-game tickets and Google sessions. Generated once by Render;
+      # must stay stable across restarts (otherwise sessions are lost on sleep).
+      - key: SERVER_SECRET
+        generateValue: true
+      # Render's load balancer is the one proxy in front of the server: the real
+      # client IP is the last X-Forwarded-For entry (used by the rate limits).
+      - key: TRUST_PROXY_HOPS
+        value: "1"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Badge, Counter } from '../components';
 import { GameControls } from '../ui/GameControls';
 import { ResultDialog, ResultReopen } from '../ui/ResultDialog';
@@ -67,23 +67,25 @@ export function InfiniteGame({ onMenu }: { onMenu: () => void }) {
     return () => clearTimeout(id);
   }, [game.status]);
 
-  /** Estado actual de una celda (proyección de ventana 1×1). */
-  const cellState = (r: number, c: number) => game.view(r, c, 1, 1)[0][0];
+  // Stable handlers: InfiniteBoard is memoized, so the 200 ms clock tick
+  // re-renders the HUD without re-rendering the viewport.
+  const { view, flag, chord, reveal } = game;
 
-  const onCell = (r: number, c: number) => {
-    const cell = cellState(r, c);
+  const onCell = useCallback((r: number, c: number) => {
+    const cell = view(r, c, 1, 1)[0][0]; // estado actual (ventana 1×1)
     if (flagMode) {
-      if (cell.s === 'hidden' || cell.s === 'flagged') game.flag(r, c);
+      if (cell.s === 'hidden' || cell.s === 'flagged') flag(r, c);
       return;
     }
-    if (cell.s === 'revealed' && cell.v > 0) game.chord(r, c);
-    else if (cell.s === 'hidden') game.reveal(r, c);
-  };
+    // Numbers chord; a 0 resumes an opening cut short by the flood cap.
+    if (cell.s === 'revealed') chord(r, c);
+    else if (cell.s === 'hidden') reveal(r, c);
+  }, [view, flag, chord, reveal, flagMode]);
 
-  const onCellContext = (r: number, c: number) => {
-    const cell = cellState(r, c);
-    if (cell.s === 'hidden' || cell.s === 'flagged') game.flag(r, c);
-  };
+  const onCellContext = useCallback((r: number, c: number) => {
+    const cell = view(r, c, 1, 1)[0][0];
+    if (cell.s === 'hidden' || cell.s === 'flagged') flag(r, c);
+  }, [view, flag]);
 
   const playing = game.status === 'playing';
   const isRecord = game.status === 'over' && game.bestScore != null && game.score >= game.bestScore && game.score > 0;

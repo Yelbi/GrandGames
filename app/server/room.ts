@@ -2,6 +2,7 @@
    Buscaminas — Room model (authoritative game host)
    One Room per multiplayer match. Owns the board(s), validates
    every action, and produces render-safe snapshots per player.
+   Seats, host and lifecycle come from BaseRoom.
    ============================================================ */
 
 import type { WebSocket } from 'ws';
@@ -21,41 +22,31 @@ import {
 } from '../shared/minesweeper';
 import { resolveSpec } from '../shared/types';
 import type { BoardSpec, DifficultyId, GameMode, GameState, PlayerSlotId, ResolvedSpec } from '../shared/types';
-import { makeReconnectToken } from '../shared/protocol';
 import type { GameResult, GameSnapshot, PlayerInfo, RoomSnapshot } from '../shared/protocol';
+import { BaseRoom } from './rooms/baseRoom';
+import type { Seat, SecondResult } from './rooms/baseRoom';
 
-export interface Player {
-  ws: WebSocket;
-  slot: PlayerSlotId;
-  name: string;
-  connected: boolean;
-  ready: boolean;
-  isHost: boolean;
+export interface Player extends Seat<PlayerSlotId> {
   score: number;
-  token: string;                                    // secret for reconnecting
-  graceTimer: ReturnType<typeof setTimeout> | null; // pending removal after disconnect
+  owner: string | null;                             // Google account (verified session), or null for guests
 }
 
 const SLOTS: PlayerSlotId[] = ['p1', 'p2'];
 
-export class Room {
-  code: string;
+export class Room extends BaseRoom<PlayerSlotId, Player> {
   mode: GameMode;
   difficulty: DifficultyId;
   custom?: BoardSpec;
   spec: ResolvedSpec;
-  phase: 'lobby' | 'playing' | 'finished' = 'lobby';
-  players = new Map<PlayerSlotId, Player>();
 
   // Game state
   shared: GameState | null = null;            // co-op: one shared board
   boards = new Map<PlayerSlotId, GameState>(); // versus: one board per player
   startedAt = 0;
   result: GameResult | null = null;
-  tick: ReturnType<typeof setInterval> | null = null;
 
   constructor(code: string, mode: GameMode, difficulty: DifficultyId, custom?: BoardSpec) {
-    this.code = code;
+    super(code, SLOTS);
     this.mode = mode;
     this.difficulty = difficulty;
     this.spec = resolveSpec(difficulty, custom);
@@ -63,64 +54,17 @@ export class Room {
     if (difficulty === 'custom') this.custom = { rows: this.spec.rows, cols: this.spec.cols, mines: this.spec.mines };
   }
 
-  get hostSlot(): PlayerSlotId {
-    for (const p of this.players.values()) if (p.isHost) return p.slot;
-    return 'p1';
+  protected defaultName(slot: PlayerSlotId): string {
+    return slot === 'p1' ? 'Jugador 1' : 'Jugador 2';
   }
 
-  freeSlot(): PlayerSlotId | null {
-    return SLOTS.find((s) => !this.players.has(s)) ?? null;
-  }
-
-  isEmpty(): boolean {
-    return this.players.size === 0;
-  }
-
-  addPlayer(ws: WebSocket, name: string): Player | null {
-    const slot = this.freeSlot();
-    if (!slot) return null;
-    const isHost = this.players.size === 0;
-    const player: Player = {
-      ws, slot, name: name || (slot === 'p1' ? 'Jugador 1' : 'Jugador 2'),
-      connected: true, ready: false, isHost, score: 0,
-      token: makeReconnectToken(), graceTimer: null,
-    };
-    this.players.set(slot, player);
-    return player;
-  }
-
-  removePlayer(slot: PlayerSlotId): void {
-    const p = this.players.get(slot);
-    if (p?.graceTimer) clearTimeout(p.graceTimer);
-    this.players.delete(slot);
-    // Promote a new host if needed.
-    if (![...this.players.values()].some((p) => p.isHost)) {
-      const next = this.players.values().next().value as Player | undefined;
-      if (next) next.isHost = true;
-    }
-  }
-
-  playerByToken(token: string): Player | null {
-    if (!token) return null;
-    for (const p of this.players.values()) if (p.token === token) return p;
-    return null;
-  }
-
-  hasDisconnected(): boolean {
-    return [...this.players.values()].some((p) => !p.connected);
-  }
-
-  bothPlayersPresent(): boolean {
-    return this.players.size === 2 && [...this.players.values()].every((p) => p.connected);
-  }
-
-  everyoneReady(): boolean {
-    return this.bothPlayersPresent() && [...this.players.values()].every((p) => p.ready);
+  addPlayer(ws: WebSocket, name: string, owner: string | null = null): Player | null {
+    return this.seat(ws, name, { score: 0, owner });
   }
 
   /* ---- Game lifecycle ---- */
 
-  startGame(): void {
+  start(): void {
     const cfg = this.spec;
     this.result = null;
     this.startedAt = Date.now();
@@ -152,11 +96,15 @@ export class Room {
     this.result = null;
     this.startedAt = 0;
     for (const p of this.players.values()) { p.ready = false; p.score = 0; }
-    this.stopTick();
   }
 
-  stopTick(): void {
-    if (this.tick) { clearInterval(this.tick); this.tick = null; }
+  /** The match clock: a light `tick` each second (full snapshots go out on every action). */
+  onSecond(): SecondResult {
+    return 'tick';
+  }
+
+  tickPayload(): Record<string, unknown> {
+    return { elapsedMs: this.elapsed() };
   }
 
   private boardFor(slot: PlayerSlotId): GameState | null {
@@ -263,7 +211,6 @@ export class Room {
   private finish(result: GameResult): void {
     this.result = result;
     this.phase = 'finished';
-    this.stopTick();
   }
 
   /* ---- Snapshots ---- */

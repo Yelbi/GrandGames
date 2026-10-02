@@ -5,7 +5,7 @@ import { discAvatar, historyDot } from './skins';
 import type { SkinId } from './skins';
 import type { HistEntry, Result } from './useReversiGame';
 
-/** Presentational game screen — driven by the solo hook or (Phase 2) the online room. */
+/** Presentational game screen — driven by the solo hook or by the online room. */
 export interface ReversiGameView {
   board: Board | null;
   validSet: ReadonlySet<number>;

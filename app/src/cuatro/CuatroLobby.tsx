@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Player } from '../../shared/cuatro';
 import type { C4RoomSnapshot } from '../../shared/protocol';
+import { currentBase, inviteLink } from '../games/route';
 import { DISC_RED, DISC_YELLOW } from './themes';
 
 const disc = (p: Player) => (p === 1 ? DISC_RED : DISC_YELLOW);
@@ -19,10 +20,12 @@ export function CuatroLobby({ room, you, onReady, onStart, onJoinByCode, onLeave
   const [joinCode, setJoinCode] = useState('');
   const me = room.players.find((p) => p.slot === you) ?? null;
   const rival = room.players.find((p) => p.slot !== you) ?? null;
-  const startEnabled = room.players.length === 2 && room.players.every((p) => p.connected && p.ready);
+  const isHost = room.hostSlot === you;
+  const startEnabled = isHost && room.players.length === 2 && room.players.every((p) => p.connected && p.ready);
 
+  // Copies an invite link: opening it lands straight in this room.
   const copy = async () => {
-    try { await navigator.clipboard.writeText(room.code); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* visible anyway */ }
+    try { await navigator.clipboard.writeText(inviteLink(currentBase(), 'cuatro', room.code)); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* visible anyway */ }
   };
 
   const readyBadge = (on: boolean) =>
@@ -41,7 +44,7 @@ export function CuatroLobby({ room, you, onReady, onStart, onJoinByCode, onLeave
         <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.16em', textTransform: 'uppercase', color: '#7d90c4' }}>Código de la sala</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
           <span style={{ flex: '1 1 auto', fontFamily: "'Passion One', sans-serif", fontSize: 42, lineHeight: 1, letterSpacing: '0.14em', color: '#ffd23f', padding: '10px 18px', borderRadius: 12, border: '2px dashed rgba(255,210,63,0.5)', textAlign: 'center' }}>{room.code}</span>
-          <button type="button" className="c4-ghost" onClick={copy} style={{ height: 44, padding: '0 18px', borderRadius: 11, fontSize: 14 }}>{copied ? '¡Copiado!' : 'Copiar'}</button>
+          <button type="button" className="c4-ghost" onClick={copy} style={{ height: 44, padding: '0 18px', borderRadius: 11, fontSize: 14 }}>{copied ? '¡Enlace copiado!' : 'Copiar enlace'}</button>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 6 }}>
@@ -68,7 +71,7 @@ export function CuatroLobby({ room, you, onReady, onStart, onJoinByCode, onLeave
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 4 }}>
           <button type="button" className="c4-ready-btn" onClick={() => onReady(!me?.ready)} style={{ flex: '1 1 160px', height: 48, borderRadius: 12, fontSize: 15 }}>{me?.ready ? 'Cancelar listo' : 'Marcar listo'}</button>
-          <button type="button" className="c4-cta" disabled={!startEnabled} onClick={onStart} style={{ flex: '1 1 200px', height: 48, borderRadius: 12, fontSize: 21 }}>Empezar partida</button>
+          <button type="button" className="c4-cta" disabled={!startEnabled} onClick={onStart} style={{ flex: '1 1 200px', height: 48, borderRadius: 12, fontSize: isHost ? 21 : 15 }}>{isHost ? 'Empezar partida' : 'El anfitrión empieza la partida'}</button>
         </div>
       </div>
 

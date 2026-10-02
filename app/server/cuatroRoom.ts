@@ -2,35 +2,27 @@
    4 en línea — authoritative online room (server-side)
    Owns the board and validates every drop. p1 = red = host (moves
    first each round), p2 = yellow = joiner. Best-of-N series with a
-   per-turn timer. Same shared engine as solo play.
+   per-turn timer. Same shared engine as solo play. Seats, host and
+   lifecycle come from BaseRoom.
    ============================================================ */
 
 import type { WebSocket } from 'ws';
 import { drop as dropFn, emptyBoard, other, validCols } from '../shared/cuatro';
 import type { Board, Player } from '../shared/cuatro';
-import { makeReconnectToken } from '../shared/protocol';
 import type { C4GameSnapshot, C4PlayerInfo, C4RoomSnapshot } from '../shared/protocol';
+import { BaseRoom } from './rooms/baseRoom';
+import type { Seat, SecondResult } from './rooms/baseRoom';
 
 const SLOTS: Player[] = [1, 2];
 export const C4_TURN_SECONDS = 30;
+/** Round-over screen: both players press "Siguiente", or it advances alone after this. */
+export const C4_NEXT_SECONDS = 12;
 
-export interface C4Player {
-  ws: WebSocket;
-  slot: Player;
-  name: string;
-  connected: boolean;
-  ready: boolean;
-  isHost: boolean;
-  token: string;
-  graceTimer: ReturnType<typeof setTimeout> | null;
-}
+export type C4Player = Seat<Player>;
 
 type GamePhase = 'playing' | 'roundover' | 'matchover';
 
-export class CuatroRoom {
-  code: string;
-  phase: 'lobby' | 'playing' | 'finished' = 'lobby';
-  players = new Map<Player, C4Player>();
+export class CuatroRoom extends BaseRoom<Player, C4Player> {
   bestOf: number;
 
   board: Board = emptyBoard();
@@ -43,52 +35,25 @@ export class CuatroRoom {
   roundResult: { winner: 0 | Player; line: number[] } | null = null;
   matchWinner: Player | null = null;
   gamePhase: GamePhase = 'playing';
+  /** Who pressed "Siguiente ronda" on the current round-over screen. */
+  nextVotes = new Set<Player>();
+
+  notReadyMessage = 'Ambos deben estar listos.';
 
   constructor(code: string, bestOf: number) {
-    this.code = code;
+    super(code, SLOTS);
     this.bestOf = bestOf === 1 || bestOf === 3 || bestOf === 5 ? bestOf : 3;
   }
 
-  get hostSlot(): Player {
-    for (const p of this.players.values()) if (p.isHost) return p.slot;
-    return 1;
+  protected defaultName(slot: Player): string {
+    return slot === 1 ? 'Rojas' : 'Amarillas';
   }
-  freeSlot(): Player | null { return SLOTS.find((s) => !this.players.has(s)) ?? null; }
-  isEmpty(): boolean { return this.players.size === 0; }
-  private need(): number { return Math.ceil(this.bestOf / 2); }
 
   addPlayer(ws: WebSocket, name: string): C4Player | null {
-    const slot = this.freeSlot();
-    if (!slot) return null;
-    const isHost = this.players.size === 0;
-    const player: C4Player = {
-      ws, slot, name: name || (slot === 1 ? 'Rojas' : 'Amarillas'),
-      connected: true, ready: false, isHost, token: makeReconnectToken(), graceTimer: null,
-    };
-    this.players.set(slot, player);
-    return player;
+    return this.seat(ws, name, {});
   }
-  removePlayer(slot: Player): void {
-    const p = this.players.get(slot);
-    if (p?.graceTimer) clearTimeout(p.graceTimer);
-    this.players.delete(slot);
-    if (![...this.players.values()].some((pp) => pp.isHost)) {
-      const next = this.players.values().next().value as C4Player | undefined;
-      if (next) next.isHost = true;
-    }
-  }
-  playerByToken(token: string): C4Player | null {
-    if (!token) return null;
-    for (const p of this.players.values()) if (p.token === token) return p;
-    return null;
-  }
-  bothPresent(): boolean { return this.players.size === 2 && [...this.players.values()].every((p) => p.connected); }
-  everyoneReady(): boolean { return this.bothPresent() && [...this.players.values()].every((p) => p.ready); }
-  setReady(slot: Player, ready: boolean): boolean {
-    const p = this.players.get(slot);
-    if (p) { p.ready = ready; return true; }
-    return false;
-  }
+
+  private need(): number { return Math.ceil(this.bestOf / 2); }
 
   private resetBoard(starter: Player): void {
     this.board = emptyBoard();
@@ -97,6 +62,7 @@ export class CuatroRoom {
     this.last = null;
     this.roundResult = null;
     this.gamePhase = 'playing';
+    this.nextVotes.clear();
   }
 
   start(): void {
@@ -138,6 +104,8 @@ export class CuatroRoom {
         this.matchWinner = this.scores.p1 > this.scores.p2 ? 1 : this.scores.p2 > this.scores.p1 ? 2 : null;
       } else {
         this.gamePhase = 'roundover';
+        this.nextVotes.clear();
+        this.timer = C4_NEXT_SECONDS;
       }
     } else {
       this.turn = other(slot);
@@ -146,7 +114,7 @@ export class CuatroRoom {
   }
 
   /** Advance to the next round (alternating starter). */
-  nextRound(): boolean {
+  private nextRound(): boolean {
     if (this.gamePhase !== 'roundover') return false;
     this.round++;
     this.starter = other(this.starter);
@@ -154,16 +122,56 @@ export class CuatroRoom {
     return true;
   }
 
-  /** New match after a decided series. */
-  rematch(): boolean {
-    if (this.gamePhase !== 'matchover') return false;
+  /**
+   * A player presses "Siguiente ronda". The round only advances once BOTH have
+   * — so nobody can skip the other's result screen. Returns true when the
+   * state changed (→ broadcast).
+   */
+  voteNext(slot: Player): boolean {
+    if (this.phase !== 'playing' || this.gamePhase !== 'roundover' || this.nextVotes.has(slot)) return false;
+    this.nextVotes.add(slot);
+    if (SLOTS.every((s) => this.nextVotes.has(s))) this.nextRound();
+    return true;
+  }
+
+  /** One second of the round-over countdown; true when it advanced the round. */
+  tickRoundover(): boolean {
+    if (this.phase !== 'playing' || this.gamePhase !== 'roundover') return false;
+    if (this.timer > 1) { this.timer -= 1; return false; }
+    return this.nextRound();
+  }
+
+  /** New match straight away after a decided series (the hub only calls this
+      with both players present; otherwise the room goes back to the lobby). */
+  rematch(): 'game' | null {
+    if (this.gamePhase !== 'matchover') return null;
     this.scores = { p1: 0, p2: 0 };
     this.round = 1;
     this.starter = 1;
     this.matchWinner = null;
     this.phase = 'playing';
     this.resetBoard(1);
-    return true;
+    return 'game';
+  }
+
+  /** Per-turn countdown (timeout → random legal drop), or the round-over countdown. */
+  onSecond(): SecondResult {
+    if (this.gamePhase === 'roundover') return this.tickRoundover() ? 'game' : 'tick';
+    if (this.gamePhase !== 'playing') return null;
+    if (this.timer > 1) { this.timer -= 1; return 'tick'; }
+    // A successful drop already set the right clock (next turn, or the
+    // round-over countdown if it ended the round): only reset when none was possible.
+    const changed = this.timeoutMove();
+    if (!changed) this.timer = C4_TURN_SECONDS;
+    return changed ? 'game' : 'tick';
+  }
+
+  tickPayload(): Record<string, unknown> {
+    return { timer: this.timer };
+  }
+
+  forfeit(slot: Player): void {
+    this.finishByForfeit(slot);
   }
 
   /** On a turn timeout, auto-drop a random legal column. */
@@ -204,6 +212,8 @@ export class CuatroRoom {
       last: this.last,
       roundResult: this.roundResult ?? undefined,
       matchWinner: this.gamePhase === 'matchover' ? this.matchWinner : undefined,
+      nextVotes: SLOTS.filter((s) => this.nextVotes.has(s)),
+      nextSeconds: C4_NEXT_SECONDS,
     };
   }
 }

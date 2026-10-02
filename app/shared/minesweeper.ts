@@ -27,7 +27,12 @@ function emptyCell(): Cell {
   return { mine: false, adjacent: 0, revealed: false, flagged: false, exploded: false, revealedBy: null, flaggedBy: null };
 }
 
-export function createState(rows: number, cols: number, mines: number, deferMines = true): GameState {
+/**
+ * Fresh board. With `deferMines`, mines are placed on the first reveal (first
+ * click safe) from `seed` when given — so the server can replay a solo game to
+ * verify a leaderboard time — or from a random seed otherwise.
+ */
+export function createState(rows: number, cols: number, mines: number, deferMines = true, seed: number | null = null): GameState {
   const cells: Cell[][] = Array.from({ length: rows }, () =>
     Array.from({ length: cols }, emptyCell),
   );
@@ -38,6 +43,7 @@ export function createState(rows: number, cols: number, mines: number, deferMine
     cells,
     started: false,
     deferMines,
+    seed,
     relocateFirst: false,
     firstRevealDone: false,
     status: 'playing',
@@ -45,6 +51,17 @@ export function createState(rows: number, cols: number, mines: number, deferMine
     revealed: 0,
     safeTotal: rows * cols - mines,
   };
+}
+
+/**
+ * The cell at (r,c), or null unless both are integers inside the board. The
+ * server feeds these straight from untyped WebSocket JSON, so strings like
+ * "constructor" / "prototype" must never reach `cells[r][c]`.
+ */
+function cellAt(state: GameState, r: number, c: number): Cell | null {
+  if (!Number.isInteger(r) || !Number.isInteger(c)) return null;
+  if (r < 0 || r >= state.rows || c < 0 || c >= state.cols) return null;
+  return state.cells[r][c];
 }
 
 function neighbors(rows: number, cols: number, r: number, c: number): Array<[number, number]> {
@@ -180,11 +197,11 @@ export interface RevealResult {
 export function reveal(state: GameState, r: number, c: number, by: PlayerSlotId | null = null): RevealResult {
   const noChange: RevealResult = { changed: false, hitMine: false, won: false };
   if (state.status !== 'playing') return noChange;
-  const cell = state.cells[r]?.[c];
+  const cell = cellAt(state, r, c);
   if (!cell || cell.revealed || cell.flagged) return noChange;
 
   if (!state.started && state.deferMines) {
-    populateFromSeed(state, randomSeed(), r * state.cols + c);
+    populateFromSeed(state, state.seed ?? randomSeed(), r * state.cols + c);
   }
 
   // Pre-generated boards (versus): guarantee the very first click is safe by
@@ -227,7 +244,7 @@ export function reveal(state: GameState, r: number, c: number, by: PlayerSlotId 
 /** Toggle a flag. Returns the new flagged value (or null if no-op). */
 export function toggleFlag(state: GameState, r: number, c: number, by: PlayerSlotId | null = null): boolean | null {
   if (state.status !== 'playing') return null;
-  const cell = state.cells[r]?.[c];
+  const cell = cellAt(state, r, c);
   if (!cell || cell.revealed) return null;
   cell.flagged = !cell.flagged;
   cell.flaggedBy = cell.flagged ? by : null;
@@ -242,7 +259,7 @@ export function toggleFlag(state: GameState, r: number, c: number, by: PlayerSlo
 export function chord(state: GameState, r: number, c: number, by: PlayerSlotId | null = null): RevealResult {
   const acc: RevealResult = { changed: false, hitMine: false, won: false };
   if (state.status !== 'playing') return acc;
-  const cell = state.cells[r]?.[c];
+  const cell = cellAt(state, r, c);
   if (!cell || !cell.revealed || cell.adjacent === 0) return acc;
 
   const around = neighbors(state.rows, state.cols, r, c);
@@ -295,16 +312,15 @@ export function projectBoard(state: GameState, revealAll = false): BoardView {
   return state.cells.map((row) =>
     row.map((cell): import('./types').CellView => {
       if (cell.exploded) return { s: 'exploded' };
+      // A correct flag stays a flag, even at game over (you got that one right).
+      if (cell.mine && cell.flagged) return { s: 'flagged', by: cell.flaggedBy };
       // Mines take precedence over `revealed` so that revealAllMines() (which sets
       // revealed=true on every mine at game over) renders them as mines — not as
       // empty revealed cells. During play mines stay hidden (revealAll=false).
-      if (cell.mine) {
-        if (cell.revealed || revealAll) return { s: 'mine' };
-        if (cell.flagged) return { s: 'flagged', by: cell.flaggedBy };
-        return { s: 'hidden' };
-      }
+      if (cell.mine) return cell.revealed || revealAll ? { s: 'mine' } : { s: 'hidden' };
       if (cell.revealed) return { s: 'revealed', v: cell.adjacent, by: cell.revealedBy };
-      if (cell.flagged) return { s: 'flagged', by: cell.flaggedBy };
+      // At game over a flag on a safe cell is shown as a mistake.
+      if (cell.flagged) return revealAll ? { s: 'wrongflag' } : { s: 'flagged', by: cell.flaggedBy };
       return { s: 'hidden' };
     }),
   );

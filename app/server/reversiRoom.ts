@@ -2,35 +2,25 @@
    Reversi — authoritative online room (server-side)
    Owns the board and validates every move. p1 = black = host
    (moves first), p2 = white = joiner. The same shared engine runs
-   here as in solo play, so behavior is identical.
+   here as in solo play, so behavior is identical. Seats, host and
+   lifecycle come from BaseRoom.
    ============================================================ */
 
 import type { WebSocket } from 'ws';
 import { applyMove, initialBoard, other, scores, validMoves, winner } from '../shared/reversi';
 import type { Board, Player, SkinId } from '../shared/reversi';
-import { makeReconnectToken } from '../shared/protocol';
 import type { RvGameResult, RvGameSnapshot, RvPlayerInfo, RvRoomSnapshot } from '../shared/protocol';
+import { BaseRoom } from './rooms/baseRoom';
+import type { Seat, SecondResult } from './rooms/baseRoom';
 
 const SLOTS: Player[] = ['p1', 'p2'];
 export const RV_TURN_SECONDS = 30;
 
-export interface RvPlayer {
-  ws: WebSocket;
-  slot: Player;
-  name: string;
+export interface RvPlayer extends Seat<Player> {
   skin: SkinId | null;
-  connected: boolean;
-  ready: boolean;
-  isHost: boolean;
-  token: string;
-  graceTimer: ReturnType<typeof setTimeout> | null;
 }
 
-export class ReversiRoom {
-  code: string;
-  phase: 'lobby' | 'playing' | 'finished' = 'lobby';
-  players = new Map<Player, RvPlayer>();
-
+export class ReversiRoom extends BaseRoom<Player, RvPlayer> {
   board: Board = initialBoard();
   turn: Player = 'p1';
   moveNum = 0;
@@ -39,49 +29,22 @@ export class ReversiRoom {
   passedBy: Player | null = null;
   result: RvGameResult | null = null;
 
-  constructor(code: string) { this.code = code; }
+  notReadyMessage = 'Ambos deben elegir ficha y estar listos.';
 
-  get hostSlot(): Player {
-    for (const p of this.players.values()) if (p.isHost) return p.slot;
-    return 'p1';
+  constructor(code: string) {
+    super(code, SLOTS);
   }
-  freeSlot(): Player | null { return SLOTS.find((s) => !this.players.has(s)) ?? null; }
-  isEmpty(): boolean { return this.players.size === 0; }
+
+  protected defaultName(slot: Player): string {
+    return slot === 'p1' ? 'Negras' : 'Blancas';
+  }
 
   addPlayer(ws: WebSocket, name: string, skin: SkinId | null): RvPlayer | null {
-    const slot = this.freeSlot();
-    if (!slot) return null;
-    const isHost = this.players.size === 0;
-    const player: RvPlayer = {
-      ws, slot, name: name || (slot === 'p1' ? 'Negras' : 'Blancas'),
-      skin, connected: true, ready: false, isHost,
-      token: makeReconnectToken(), graceTimer: null,
-    };
-    this.players.set(slot, player);
-    return player;
+    return this.seat(ws, name, { skin });
   }
 
-  removePlayer(slot: Player): void {
-    const p = this.players.get(slot);
-    if (p?.graceTimer) clearTimeout(p.graceTimer);
-    this.players.delete(slot);
-    if (![...this.players.values()].some((pp) => pp.isHost)) {
-      const next = this.players.values().next().value as RvPlayer | undefined;
-      if (next) next.isHost = true;
-    }
-  }
-
-  playerByToken(token: string): RvPlayer | null {
-    if (!token) return null;
-    for (const p of this.players.values()) if (p.token === token) return p;
-    return null;
-  }
-
-  bothPresent(): boolean {
-    return this.players.size === 2 && [...this.players.values()].every((p) => p.connected);
-  }
   everyoneReady(): boolean {
-    return this.bothPresent() && [...this.players.values()].every((p) => p.ready && !!p.skin);
+    return super.everyoneReady() && [...this.players.values()].every((p) => !!p.skin);
   }
 
   setSkin(slot: Player, skin: SkinId): boolean {
@@ -89,10 +52,10 @@ export class ReversiRoom {
     if (p && this.phase === 'lobby') { p.skin = skin; return true; }
     return false;
   }
+
+  /** Ready requires a chosen disc skin. */
   setReady(slot: Player, ready: boolean): boolean {
-    const p = this.players.get(slot);
-    if (p && p.skin) { p.ready = ready; return true; }
-    return false;
+    return !!this.players.get(slot)?.skin && super.setReady(slot, ready);
   }
 
   start(): void {
@@ -141,6 +104,18 @@ export class ReversiRoom {
     return this.applyMove(this.turn, vm[(Math.random() * vm.length) | 0]);
   }
 
+  /** Per-turn countdown; on timeout a random legal move is played. */
+  onSecond(): SecondResult {
+    if (this.timer > 1) { this.timer -= 1; return 'tick'; }
+    const changed = this.timeoutMove(); // a played move already reset the clock
+    if (!changed) this.timer = RV_TURN_SECONDS;
+    return changed ? 'game' : 'tick';
+  }
+
+  tickPayload(): Record<string, unknown> {
+    return { timer: this.timer };
+  }
+
   private finishByCount(): void {
     const w = winner(this.board);
     this.phase = 'finished';
@@ -152,6 +127,10 @@ export class ReversiRoom {
     if (this.phase !== 'playing') return;
     this.phase = 'finished';
     this.result = { winner: other(loser), reason };
+  }
+
+  forfeit(slot: Player): void {
+    this.finishByForfeit(slot, 'Tu rival abandonó la sala.');
   }
 
   snapshot(): RvRoomSnapshot {

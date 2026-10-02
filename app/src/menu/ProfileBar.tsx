@@ -35,8 +35,8 @@ export const ProfileBar = forwardRef<HTMLDivElement, { profile: Profile }>(
             <span className="gg-profile__name">{displayName}</span>
             <span className="gg-profile__session">
               {signedIn
-                ? `Sesión con Google · ${google?.email || ''}`
-                : 'Invitado — inicia sesión para guardar tu progreso'}
+                ? `Sesión con Google · ${google?.email || ''}${profile.session ? ' · nombre reservado en la clasificación' : ''}`
+                : 'Invitado — inicia sesión con Google para reservar tu nombre en la clasificación'}
             </span>
           </div>
         </div>

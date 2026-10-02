@@ -173,11 +173,14 @@ export function useInfiniteGame(): InfiniteApi {
     return viewRect(st, r0, c0, rows, cols, st.status === 'over');
   }, []);
 
-  // Reloj en vivo mientras se juega.
+  // Reloj en vivo mientras se juega: solo re-renderiza cuando cambia el
+  // segundo mostrado (1 vez/s en lugar de 5).
   useEffect(() => {
     if (snap.status !== 'playing' || !started) return;
     const id = setInterval(() => {
-      if (startRef.current != null) setElapsedMs(Date.now() - startRef.current);
+      if (startRef.current == null) return;
+      const t = Date.now() - startRef.current;
+      setElapsedMs((prev) => (Math.floor(prev / 1000) === Math.floor(t / 1000) ? prev : t));
     }, 200);
     return () => clearInterval(id);
   }, [snap.status, started]);

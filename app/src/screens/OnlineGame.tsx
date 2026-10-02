@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Board, PlayerTag } from '../components';
 import { Hud } from '../ui/Hud';
 import { GameControls } from '../ui/GameControls';
@@ -45,7 +45,14 @@ export function OnlineGame({
   const [oppRef, oppTilePx] = useFitTile(oppCols, 22, { minPx: 10 });
   const playing = game.phase === 'playing' && game.status === 'playing';
   const outcome = game.status === 'won' ? 'win' : game.status === 'lost' ? 'lose' : null;
-  const handlers = boardHandlers(game.board, flagMode, api);
+  // Stable props: GameBoard is memoized, so the server's 1 s clock ticks
+  // re-render the HUD without re-rendering the whole board.
+  const { reveal, flag, chord } = api;
+  const handlers = useMemo(
+    () => boardHandlers(game.board, flagMode, { reveal, flag, chord }),
+    [game.board, flagMode, reveal, flag, chord],
+  );
+  const onSequenceDone = useCallback(() => setSeqDone(true), []);
 
   // Matches that end without a board outcome (e.g. a co-op partner forfeits:
   // the shared board never reaches won/lost) have no end animation, so the
@@ -90,7 +97,7 @@ export function OnlineGame({
         gameKey={matchKey}
         finished={game.phase === 'finished'}
         outcome={outcome}
-        onSequenceDone={() => setSeqDone(true)}
+        onSequenceDone={onSequenceDone}
         onCell={handlers.onCell}
         onCellContext={handlers.onCellContext}
       />

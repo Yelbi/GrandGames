@@ -227,6 +227,8 @@ a { color: var(--neon-cyan); }
   cursor: grab;
 }
 .inf-viewport--panning { cursor: grabbing; }
+/* A tile's slot at its world position (left/top set inline). */
+.inf-cell { position: absolute; }
 .inf-hint {
   position: absolute;
   inset: auto 0 var(--sp-5) 0;
@@ -306,6 +308,20 @@ a { color: var(--neon-cyan); }
    Board / tile animations
    ============================================================ */
 
+/* Hover on a hidden tile: a light overlay faded in with opacity (cheap to
+   paint) instead of animating `filter`, which forced layout + repaint. */
+.ds-tile--hidden::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.13);
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+  pointer-events: none;
+}
+.ds-tile--hidden:hover::after { opacity: 1; }
+
 /* A block breaks open */
 @keyframes tile-reveal {
   0%   { transform: scale(1.16); filter: brightness(1.9); }
@@ -346,6 +362,12 @@ a { color: var(--neon-cyan); }
   100% { transform: scale(1); filter: brightness(1); }
 }
 .tile-explode-big { animation: tile-explode-big 460ms var(--ease-snap) both; }
+
+/* The board lives on its own GPU layer: the shake, the win glow and tile
+   animations then only re-raster what changed, instead of re-drawing the
+   whole board (hundreds of tiles with gradients and glows) in one frame —
+   measured: the losing click went from ~330 ms to ~100 ms to show up. */
+.game-board { will-change: transform; }
 
 /* Whole-board shake on detonation */
 @keyframes board-shake {

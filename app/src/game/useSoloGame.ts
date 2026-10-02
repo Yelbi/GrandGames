@@ -9,6 +9,8 @@ import {
   revealAllMines,
   toggleFlag,
 } from '../../shared/minesweeper';
+import { MOVE_CHORD, MOVE_FLAG, MOVE_REVEAL } from '../../shared/replay';
+import type { MoveKind, SoloMove } from '../../shared/replay';
 import type { BoardView, GameState, GameStatus, ResolvedSpec } from '../../shared/types';
 
 interface Snap {
@@ -32,6 +34,13 @@ export interface SoloApi {
   flag: (r: number, c: number) => void;
   chord: (r: number, c: number) => void;
   reset: () => void;
+  /**
+   * Use a server-issued seed for this round's mines (ranked game). Only works
+   * before the first reveal places the mines; returns whether it applied.
+   */
+  seedBoard: (seed: number) => boolean;
+  /** Every effective action of the round, for server-side verification. */
+  getMoves: () => SoloMove[];
 }
 
 function build(st: GameState): Snap {
@@ -70,8 +79,12 @@ export function useSoloGame(spec: ResolvedSpec, bestKey: string | null): SoloApi
   const specRef = useRef(spec);
   specRef.current = spec;
 
-  const stateRef = useRef<GameState>(freshState(spec));
-  const [snap, setSnap] = useState<Snap>(() => build(stateRef.current));
+  // Lazily created: `useRef(freshState(spec))` would build (and throw away) a
+  // whole board on every render — i.e. on every 200 ms timer tick.
+  const stateRef = useRef<GameState | null>(null);
+  if (stateRef.current === null) stateRef.current = freshState(spec);
+  const movesRef = useRef<SoloMove[]>([]);
+  const [snap, setSnap] = useState<Snap>(() => build(stateRef.current!));
   const [started, setStarted] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [bestMs, setBestMs] = useState<number | null>(() => readBest(bestKey));
@@ -79,10 +92,11 @@ export function useSoloGame(spec: ResolvedSpec, bestKey: string | null): SoloApi
   const [round, setRound] = useState(0);
   const startRef = useRef<number | null>(null);
 
-  const commit = useCallback(() => setSnap(build(stateRef.current)), []);
+  const commit = useCallback(() => setSnap(build(stateRef.current!)), []);
 
   const reset = useCallback(() => {
     stateRef.current = freshState(specRef.current);
+    movesRef.current = [];
     startRef.current = null;
     setStarted(false);
     setElapsedMs(0);
@@ -92,60 +106,83 @@ export function useSoloGame(spec: ResolvedSpec, bestKey: string | null): SoloApi
     setRound((n) => n + 1);
   }, [bestKey]);
 
-  const beginIfNeeded = useCallback(() => {
+  /** Start the clock on the first action; returns ms since it started. */
+  const clock = useCallback((now: number): number => {
     if (startRef.current == null) {
-      startRef.current = Date.now();
+      startRef.current = now;
       setStarted(true);
     }
+    return now - startRef.current;
   }, []);
 
-  const finalizeIfOver = useCallback(() => {
-    const st = stateRef.current;
+  const record = (kind: MoveKind, r: number, c: number, t: number) => {
+    movesRef.current.push([kind, r, c, t]);
+  };
+
+  /** `t` is the same timestamp logged for the final move, so the time shown,
+      the local record and the one the server replays are identical. */
+  const finalizeIfOver = useCallback((t: number) => {
+    const st = stateRef.current!;
     if (st.status === 'playing') return;
-    const end = Date.now();
-    const total = startRef.current != null ? end - startRef.current : 0;
-    setElapsedMs(total);
+    setElapsedMs(t);
     if (st.status === 'lost') revealAllMines(st);
     if (st.status === 'won') {
       flagAllMines(st);
       const prev = bestKey ? readBest(bestKey) : null;
-      const beat = bestKey != null && (prev == null || total < prev);
-      if (beat) { writeBest(bestKey!, total); setBestMs(total); }
+      const beat = bestKey != null && (prev == null || t < prev);
+      if (beat) { writeBest(bestKey!, t); setBestMs(t); }
       setNewRecord(beat);
     }
   }, [bestKey]);
 
   const reveal = useCallback((r: number, c: number) => {
-    const st = stateRef.current;
+    const st = stateRef.current!;
     if (st.status !== 'playing') return;
-    beginIfNeeded();
+    const t = clock(Date.now());
     const res = revealFn(st, r, c, null);
     if (!res.changed) return;
-    finalizeIfOver();
+    record(MOVE_REVEAL, r, c, t);
+    finalizeIfOver(t);
     commit();
-  }, [beginIfNeeded, finalizeIfOver, commit]);
+  }, [clock, finalizeIfOver, commit]);
 
   const chord = useCallback((r: number, c: number) => {
-    const st = stateRef.current;
+    const st = stateRef.current!;
     if (st.status !== 'playing') return;
+    const t = clock(Date.now());
     const res = chordFn(st, r, c, null);
     if (!res.changed) return;
-    finalizeIfOver();
+    record(MOVE_CHORD, r, c, t);
+    finalizeIfOver(t);
     commit();
-  }, [finalizeIfOver, commit]);
+  }, [clock, finalizeIfOver, commit]);
 
   const flag = useCallback((r: number, c: number) => {
-    const st = stateRef.current;
+    const st = stateRef.current!;
     if (st.status !== 'playing') return;
-    beginIfNeeded();
-    if (toggleFlag(st, r, c, null) !== null) commit();
-  }, [beginIfNeeded, commit]);
+    const t = clock(Date.now());
+    if (toggleFlag(st, r, c, null) === null) return;
+    record(MOVE_FLAG, r, c, t);
+    commit();
+  }, [clock, commit]);
 
-  // Live timer while playing.
+  const seedBoard = useCallback((seed: number): boolean => {
+    const st = stateRef.current!;
+    if (st.started) return false; // mines already placed with a local seed
+    st.seed = seed;
+    return true;
+  }, []);
+
+  const getMoves = useCallback(() => movesRef.current.slice(), []);
+
+  // Live timer while playing. Polls often (so the display is never late) but
+  // only commits when the shown second changes: 1 re-render/s instead of 5.
   useEffect(() => {
     if (snap.status !== 'playing' || !started) return;
     const id = setInterval(() => {
-      if (startRef.current != null) setElapsedMs(Date.now() - startRef.current);
+      if (startRef.current == null) return;
+      const t = Date.now() - startRef.current;
+      setElapsedMs((prev) => (Math.floor(prev / 1000) === Math.floor(t / 1000) ? prev : t));
     }, 200);
     return () => clearInterval(id);
   }, [snap.status, started]);
@@ -159,6 +196,6 @@ export function useSoloGame(spec: ResolvedSpec, bestKey: string | null): SoloApi
     elapsedMs,
     bestMs,
     newRecord,
-    reveal, flag, chord, reset,
+    reveal, flag, chord, reset, seedBoard, getMoves,
   };
 }

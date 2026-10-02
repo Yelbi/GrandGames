@@ -77,7 +77,9 @@ export function ReversiOnline({ online, onLeaveToMenu }: { online: RvRoomApi; on
       flipInfo[j] = 130 + d * 95;
     }
     return { flipInfo, newInfo: { [i]: 0 } };
-  }, [game?.moveNum]);
+    // `last` only changes with a real move: clock ticks copy the snapshot but
+    // keep the same `last` object, so they don't replay the flip animation.
+  }, [game?.last]);
 
   const leaveToMenu = () => { online.leave(); onLeaveToMenu(); };
 

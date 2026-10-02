@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent, ReactElement } from 'react';
 import { Tile } from '../components/Tile';
-import type { Owner, TileState } from '../components/Tile';
+import { cellToTile } from '../lib/format';
 import type { BoardView, CellView } from '../../shared/types';
+import { sameCell } from './shareRows';
 import type { Boom } from './useInfiniteGame';
 
 const GAP = 4;             // separación entre fichas (px) — debe cuadrar con la cámara
@@ -13,16 +14,6 @@ const LONG_PRESS_MS = 420;
 function vibrate(ms: number): void {
   const nav = navigator as Navigator & { vibrate?: (n: number) => boolean };
   try { nav.vibrate?.(ms); } catch { /* ignore */ }
-}
-
-function toTile(cell: CellView): { state: TileState; value?: number; owner?: Owner } {
-  switch (cell.s) {
-    case 'hidden': return { state: 'hidden' };
-    case 'flagged': return { state: 'flagged' };
-    case 'revealed': return { state: 'revealed', value: cell.v };
-    case 'mine': return { state: 'mine' };
-    case 'exploded': return { state: 'exploded' };
-  }
 }
 
 /** Celda bajo el puntero vía data-cell="r,c" (coordenadas con signo). */
@@ -61,11 +52,42 @@ interface Press {
 }
 
 /**
+ * One tile at its fixed WORLD position (absolute left/top). The camera moves
+ * the whole layer with a transform, so while panning the tiles already on
+ * screen keep their DOM node and position: nothing is re-laid out or
+ * repainted, only the tiles entering the view are drawn.
+ */
+const InfTile = memo(function InfTile({ r, c, cell, pitch, boom }: {
+  r: number;
+  c: number;
+  cell: CellView;
+  pitch: number;
+  boom: boolean;
+}) {
+  const t = cellToTile(cell);
+  // The position goes on a plain wrapper: the tile itself keeps no inline
+  // style, so identical tiles share one cached computed style.
+  return (
+    <div className="inf-cell" style={{ left: c * pitch, top: r * pitch }}>
+      <Tile
+        state={t.state}
+        value={t.value}
+        dataCell={`${r},${c}`}
+        tabIndex={-1}
+        className={boom ? 'tile-explode-big' : undefined}
+      />
+    </div>
+  );
+});
+
+interface CachedTile { cell: CellView; el: ReactElement }
+
+/**
  * Viewport virtualizado sobre el tablero infinito: solo se montan las fichas
  * visibles y la cámara se desplaza arrastrando (ratón o táctil) o con la
  * rueda. Tap = revelar, long-press / clic derecho = bandera.
  */
-export function InfiniteBoard({
+export const InfiniteBoard = memo(function InfiniteBoard({
   view, version, interactive, onCell, onCellContext, boom, round, origin, hint,
 }: InfiniteBoardProps) {
   void version; // solo fuerza el re-render que re-proyecta `view`
@@ -196,9 +218,44 @@ export function InfiniteBoard({
   const r0 = Math.floor(cam.y / P);
   const cols = size.w ? Math.ceil(size.w / P) + 2 : 0;
   const rows = size.h ? Math.ceil(size.h / P) + 2 : 0;
-  const cells = rows && cols ? view(r0, c0, rows, cols) : [];
-  const ox = c0 * P - cam.x;
-  const oy = r0 * P - cam.y;
+
+  // Elementos de ficha cacheados por coordenada. Panear dentro de la misma
+  // casilla no recalcula nada (useMemo); al cruzar un borde solo se crean las
+  // fichas que entran; tras una jugada (nueva `version`) solo se recrean las
+  // que cambiaron. Antes: toda la ventana (~450 fichas) en cada movimiento.
+  const cacheRef = useRef(new Map<string, CachedTile>());
+  const cacheKeyRef = useRef('');
+  const cacheKey = `${P}|${S}|${boom?.id ?? ''}`;
+  if (cacheKeyRef.current !== cacheKey) { cacheKeyRef.current = cacheKey; cacheRef.current = new Map(); }
+  const tiles = useMemo(() => {
+    const prev = cacheRef.current;
+    const next = new Map<string, CachedTile>();
+    const out: ReactElement[] = [];
+    const rect = rows && cols ? view(r0, c0, rows, cols) : [];
+    for (let i = 0; i < rect.length; i++) {
+      for (let j = 0; j < rect[i].length; j++) {
+        const r = r0 + i;
+        const c = c0 + j;
+        const key = `${r},${c}`;
+        const cell = rect[i][j];
+        let entry = prev.get(key);
+        if (!entry || !sameCell(entry.cell, cell)) {
+          const isBoom = boom != null && boom.r === r && boom.c === c;
+          entry = {
+            cell,
+            el: <InfTile key={isBoom ? `${key}-b${boom!.id}` : key} r={r} c={c} cell={cell} pitch={P} boom={isBoom} />,
+          };
+        }
+        next.set(key, entry);
+        out.push(entry.el);
+      }
+    }
+    cacheRef.current = next;
+    return out;
+    // `version` is the signal that the board changed: view() reads mutable
+    // game state through a stable callback, so it must re-run on each bump.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, version, r0, c0, rows, cols, P, S, boom]);
 
   return (
     <div
@@ -209,29 +266,13 @@ export function InfiniteBoard({
       onPointerUp={onPointerEnd}
       onPointerCancel={() => { clearLongPress(); pressRef.current = null; setPanning(false); }}
       onContextMenu={onContextMenu}
+      // Tile size for every tile (inherited): tiles carry no inline style.
+      style={{ ['--tile-px' as string]: `${S}px` }}
     >
-      <div style={{ position: 'absolute', top: 0, left: 0, transform: `translate3d(${ox}px, ${oy}px, 0)`, willChange: 'transform' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, ${S}px)`, gap: GAP }}>
-          {cells.flatMap((row, i) =>
-            row.map((cell, j) => {
-              const r = r0 + i;
-              const c = c0 + j;
-              const t = toTile(cell);
-              const isBoom = boom != null && boom.r === r && boom.c === c;
-              return (
-                <Tile
-                  key={isBoom ? `${r},${c}-b${boom.id}` : `${r},${c}`}
-                  state={t.state}
-                  value={t.value}
-                  sizePx={S}
-                  dataCell={`${r},${c}`}
-                  tabIndex={-1}
-                  className={isBoom ? 'tile-explode-big' : undefined}
-                />
-              );
-            }),
-          )}
-        </div>
+      {/* The world layer: tiles sit at world coordinates; the camera only
+          changes this transform (a GPU composite, no layout or repaint). */}
+      <div style={{ position: 'absolute', top: 0, left: 0, transform: `translate3d(${-cam.x}px, ${-cam.y}px, 0)`, willChange: 'transform' }}>
+        {tiles}
       </div>
 
       {hint && (
@@ -252,4 +293,4 @@ export function InfiniteBoard({
       </button>
     </div>
   );
-}
+});

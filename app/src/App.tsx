@@ -1,45 +1,36 @@
-import { useState } from 'react';
+import { Suspense } from 'react';
 import { GrandGamesMenu } from './menu/GrandGamesMenu';
-import { BuscaminasApp } from './BuscaminasApp';
-import { Reversi } from './reversi/Reversi';
-import { Cuatro } from './cuatro/Cuatro';
 import { useProfile } from './menu/useProfile';
-
-type Screen = 'menu' | 'buscaminas' | 'reversi' | 'cuatro';
+import { useRoute } from './games/useRoute';
+import { gameById } from './games/registry';
 
 /**
- * Top-level router for the GrandGames suite. The menu is the landing screen;
- * launching a game swaps in its own app. Player identity (name + optional
- * Google profile) is owned here and shared with every game.
+ * Top-level shell of the GrandGames suite. The URL (#/<game>) decides what's
+ * on screen: the menu, or one game from the registry (loaded on demand).
+ * Player identity (name + optional Google profile) is owned here and shared
+ * with every game.
  */
 export default function App() {
   const profile = useProfile();
-  const [screen, setScreen] = useState<Screen>('menu');
+  const { route, open, exit, dropInvite } = useRoute();
+  const entry = gameById(route.game);
 
-  if (screen === 'buscaminas') {
+  if (entry) {
+    const GameApp = entry.App;
     return (
-      <BuscaminasApp
-        name={profile.name}
-        onName={profile.setName}
-        onExitToMenu={() => setScreen('menu')}
-      />
+      <Suspense fallback={<Loading name={entry.name} />}>
+        <GameApp key={entry.id} profile={profile} invite={route.invite} onInviteUsed={dropInvite} onExit={exit} />
+      </Suspense>
     );
   }
 
-  if (screen === 'reversi') {
-    return <Reversi onExit={() => setScreen('menu')} playerName={profile.displayName} />;
-  }
+  return <GrandGamesMenu profile={profile} onPlay={open} />;
+}
 
-  if (screen === 'cuatro') {
-    return <Cuatro onExit={() => setScreen('menu')} playerName={profile.displayName} />;
-  }
-
+function Loading({ name }: { name: string }) {
   return (
-    <GrandGamesMenu
-      profile={profile}
-      onPlayBuscaminas={() => setScreen('buscaminas')}
-      onPlayReversi={() => setScreen('reversi')}
-      onPlayCuatro={() => setScreen('cuatro')}
-    />
+    <div role="status" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-mid, #9aa3c7)', fontSize: 15 }}>
+      Cargando {name}…
+    </div>
   );
 }

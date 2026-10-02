@@ -17,6 +17,8 @@ const MUSIC_KEY = 'buscaminas.audio.music';
 const SFX_KEY = 'buscaminas.audio.sfx';
 const MUSIC_VOLUME = 0.5;
 const MUSIC_TRACKS = ['/audio/buscaminas-1.mp3', '/audio/buscaminas-2.mp3'];
+/** Minimum spacing between two plays of the same sound. */
+const MIN_GAP_MS: Partial<Record<SfxName, number>> = { explode: 80 };
 
 function readPref(key: string, dflt: boolean): boolean {
   try { const v = localStorage.getItem(key); return v == null ? dflt : v === '1'; } catch { return dflt; }
@@ -34,6 +36,7 @@ class AudioEngine {
   musicEnabled = readPref(MUSIC_KEY, true);
   sfxEnabled = readPref(SFX_KEY, true);
 
+  private lastPlayed = new Map<SfxName, number>();
   private musicEl: HTMLAudioElement | null = null;
   private trackIndex = Math.floor(Math.random() * MUSIC_TRACKS.length);
   private listeners = new Set<() => void>();
@@ -166,6 +169,14 @@ class AudioEngine {
   /** count: for 'open'/'reveal', scales pitch by how many cells broke. */
   play(name: SfxName, count = 1): void {
     if (!this.sfxEnabled) return;
+    // Rapid repeats of the same sound (the losing cascade fires 'explode'
+    // every 33 ms) blend into one rumble anyway: skip the extra audio nodes.
+    const gap = MIN_GAP_MS[name];
+    if (gap) {
+      const now = Date.now();
+      if (now - (this.lastPlayed.get(name) ?? -Infinity) < gap) return;
+      this.lastPlayed.set(name, now);
+    }
     if (!this.ensure() || !this.ctx) return;
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     const t = this.ctx.currentTime;

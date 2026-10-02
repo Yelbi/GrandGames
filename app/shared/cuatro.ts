@@ -22,8 +22,11 @@ export function emptyBoard(): Board {
   return Array(CELLS).fill(0) as Board;
 }
 
-/** Lowest empty row in column `c`, or -1 if the column is full. */
+/** Lowest empty row in column `c`, or -1 if the column is full or invalid. */
 export function findRow(b: Board, c: number): number {
+  // `c` arrives untyped from the WebSocket: -1 would land in the previous
+  // row, 7 past the end of the array, and 1.5 would skip the turn.
+  if (!Number.isInteger(c) || c < 0 || c >= COLS) return -1;
   for (let r = ROWS - 1; r >= 0; r--) if (!b[idx(r, c)]) return r;
   return -1;
 }

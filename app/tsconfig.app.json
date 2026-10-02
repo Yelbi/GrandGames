@@ -20,5 +20,5 @@
     "noFallthroughCasesInSwitch": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "shared"]
+  "include": ["src", "shared", "tests/client"]
 }

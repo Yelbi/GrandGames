@@ -4,32 +4,23 @@ import { Toast } from '../ui/Toast';
 import type { Profile } from './useProfile';
 import { GrandGamesHeader } from './GrandGamesHeader';
 import { ProfileBar } from './ProfileBar';
-import { BuscaminasCard } from './cards/BuscaminasCard';
-import { ReversiCard } from './cards/ReversiCard';
-import { SnakeCard } from './cards/SnakeCard';
-import { BloquesCard } from './cards/BloquesCard';
-import { Game2048Card } from './cards/Game2048Card';
-import { MemoriaCard } from './cards/MemoriaCard';
-import { CuatroCard } from './cards/CuatroCard';
+import { COMING_SOON, GAMES } from '../games/registry';
+import type { GameId } from '../games/route';
 
 /** Show the not-yet-built games as "Próximamente" placeholders. */
 const SHOW_SOON = true;
 
 /**
  * GrandGames hub — the app's landing screen. Each game keeps its own visual
- * identity; only Buscaminas is playable today (its card launches the game),
- * the rest are teasers that raise a toast.
+ * identity. The playable games come from the registry (games/registry.ts) and
+ * their cards open them; the "Próximamente" teasers just raise a toast.
  */
 export function GrandGamesMenu({
   profile,
-  onPlayBuscaminas,
-  onPlayReversi,
-  onPlayCuatro,
+  onPlay,
 }: {
   profile: Profile;
-  onPlayBuscaminas: () => void;
-  onPlayReversi: () => void;
-  onPlayCuatro: () => void;
+  onPlay: (game: GameId) => void;
 }) {
   const [toast, setToast] = useState<string | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
@@ -57,17 +48,8 @@ export function GrandGamesMenu({
         <ProfileBar ref={profileRef} profile={profile} />
 
         <div className="gg-grid">
-          <BuscaminasCard onPlay={onPlayBuscaminas} />
-          <ReversiCard onPlay={onPlayReversi} />
-          <CuatroCard onPlay={onPlayCuatro} />
-          {SHOW_SOON && (
-            <>
-              <SnakeCard onSoon={() => notifySoon('Snake')} />
-              <BloquesCard onSoon={() => notifySoon('Bloques')} />
-              <Game2048Card onSoon={() => notifySoon('2048')} />
-              <MemoriaCard onSoon={() => notifySoon('Memoria')} />
-            </>
-          )}
+          {GAMES.map(({ id, Card }) => <Card key={id} onPlay={() => onPlay(id)} />)}
+          {SHOW_SOON && COMING_SOON.map(({ name, Card }) => <Card key={name} onSoon={() => notifySoon(name)} />)}
         </div>
 
         <p className="gg-footer">GrandGames · una sala, muchos mundos</p>

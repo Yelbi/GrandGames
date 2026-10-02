@@ -3,6 +3,7 @@ import { Badge, Button, PlayerTag } from '../components';
 import { MODE_LABELS, resolveSpec } from '../../shared/types';
 import type { PlayerSlotId } from '../../shared/types';
 import type { RoomSnapshot } from '../../shared/protocol';
+import { currentBase, inviteLink } from '../games/route';
 
 const SLOTS: PlayerSlotId[] = ['p1', 'p2'];
 
@@ -25,9 +26,10 @@ export function Lobby({
   const everyoneReady = room.players.length === 2 && room.players.every((p) => p.connected && p.ready);
   const tone = room.mode === 'versus' ? 'magenta' : 'lime';
 
+  // Copies an invite link: opening it lands straight in this room.
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(room.code);
+      await navigator.clipboard.writeText(inviteLink(currentBase(), 'buscaminas', room.code));
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch { /* clipboard blocked — code is visible anyway */ }
@@ -49,7 +51,7 @@ export function Lobby({
         <button
           type="button"
           onClick={copy}
-          title="Copiar código"
+          title="Copiar enlace de invitación"
           style={{
             background: 'var(--bg-void)', border: '1px solid color-mix(in srgb, var(--neon-cyan) 30%, transparent)',
             borderRadius: 'var(--r-md)', padding: '8px 22px', cursor: 'pointer',
@@ -64,7 +66,7 @@ export function Lobby({
           <Badge tone="cyan">{cfg.label}</Badge>
           <Badge tone="neutral">{cfg.rows}×{cfg.cols} · {cfg.mines} minas</Badge>
           <span style={{ fontSize: 'var(--fs-sm)', color: copied ? 'var(--neon-lime)' : 'var(--text-dim)' }}>
-            {copied ? '¡Copiado!' : 'Toca el código para copiar'}
+            {copied ? '¡Enlace copiado!' : 'Toca el código para copiar el enlace de invitación'}
           </span>
         </div>
       </div>

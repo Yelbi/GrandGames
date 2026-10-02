@@ -41,6 +41,22 @@ export const DIFFICULTIES: Record<PresetId, DifficultyConfig> = {
 
 export const DIFFICULTY_ORDER: PresetId[] = ['facil', 'medio', 'dificil'];
 
+const GAME_MODES: readonly GameMode[] = ['solo', 'coop', 'versus'];
+
+/** Type guard for untyped input. Not `DIFFICULTIES[x]`: that is truthy for
+    inherited keys such as "constructor" or "toString". */
+export function isPresetId(x: unknown): x is PresetId {
+  return typeof x === 'string' && (DIFFICULTY_ORDER as readonly string[]).includes(x);
+}
+
+export function isDifficultyId(x: unknown): x is DifficultyId {
+  return x === 'custom' || isPresetId(x);
+}
+
+export function isGameMode(x: unknown): x is GameMode {
+  return typeof x === 'string' && (GAME_MODES as readonly string[]).includes(x);
+}
+
 /** Bounds for the custom difficulty. */
 export const CUSTOM_LIMITS = { minRows: 5, maxRows: 40, minCols: 5, maxCols: 40, minMines: 1 } as const;
 export const DEFAULT_CUSTOM: BoardSpec = { rows: 16, cols: 16, mines: 40 };
@@ -68,7 +84,7 @@ export function resolveSpec(id: DifficultyId, custom?: BoardSpec | null): Resolv
     const c = clampCustom(custom ?? DEFAULT_CUSTOM);
     return { ...c, tile: tileForCols(c.cols), label: 'Personalizada' };
   }
-  const p = DIFFICULTIES[id] ?? DIFFICULTIES.facil;
+  const p = isPresetId(id) ? DIFFICULTIES[id] : DIFFICULTIES.facil;
   return { rows: p.rows, cols: p.cols, mines: p.mines, tile: p.tile, label: p.label };
 }
 
@@ -99,6 +115,7 @@ export interface GameState {
   cells: Cell[][];
   started: boolean;        // first cell revealed (mines placed)
   deferMines: boolean;     // place mines on first reveal (area first-click safe)
+  seed: number | null;     // seed for the deferred mines (null → random)
   relocateFirst: boolean;  // pre-generated board: move a mine if the first click lands on one
   firstRevealDone: boolean;
   status: GameStatus;
@@ -113,6 +130,8 @@ export type CellView =
   | { s: 'flagged'; by?: PlayerSlotId | null }
   | { s: 'revealed'; v: number; by?: PlayerSlotId | null }
   | { s: 'mine' }
-  | { s: 'exploded' };
+  | { s: 'exploded' }
+  /** Game over only: a flag that was on a safe cell. */
+  | { s: 'wrongflag' };
 
 export type BoardView = CellView[][];

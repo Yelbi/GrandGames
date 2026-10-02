@@ -153,6 +153,10 @@ export interface C4GameSnapshot {
   roundResult?: { winner: 0 | C4Player; line: number[] };
   /** Present at match end: the series winner (null draw is impossible with odd N). */
   matchWinner?: C4Player | null;
+  /** Round-over screen: who already pressed "Siguiente ronda" (both → next round). */
+  nextVotes: C4Player[];
+  /** Length of the round-over countdown; `timer` counts it down meanwhile. */
+  nextSeconds: number;
 }
 
 export type C4ClientMsg =
@@ -176,8 +180,10 @@ export type C4ServerMsg =
 
 /* ---- Client → Server ---- */
 export type ClientMsg =
-  | { t: 'create'; mode: GameMode; difficulty: DifficultyId; name: string; custom?: BoardSpec }
-  | { t: 'join'; code: string; name: string }
+  /** `auth`: the player's session token (Google sign-in), so a versus win is
+      credited to the account that owns the name. Guests omit it. */
+  | { t: 'create'; mode: GameMode; difficulty: DifficultyId; name: string; custom?: BoardSpec; auth?: string }
+  | { t: 'join'; code: string; name: string; auth?: string }
   | { t: 'ready'; ready: boolean }
   | { t: 'start' }
   | { t: 'reveal'; r: number; c: number }
